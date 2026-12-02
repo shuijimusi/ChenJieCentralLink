@@ -1,0 +1,1327 @@
+<template>
+  <PageShell title="应用管理">
+    <template #actions>
+      <a-button @click="docOpen = true">
+        <template #icon><FileTextOutlined /></template>
+        技术文档
+      </a-button>
+      <a-button @click="refresh">
+        <template #icon><ReloadOutlined /></template>
+        刷新
+      </a-button>
+      <a-button :href="appApi.templateUrl" target="_blank" rel="noreferrer">
+        <template #icon><DownloadOutlined /></template>
+        下载模板
+      </a-button>
+    </template>
+
+    <div class="lp-resource">
+      <div class="lp-resourceLeft">
+        <div class="lp-leftBtns">
+          <a-button class="lp-btnFolder" @click="createFolderInline()">
+            <template #icon><FolderTreeIcon /></template>
+            新建文件夹
+          </a-button>
+          <a-button type="primary" class="lp-btnDataset" @click="openCreate">
+            <template #icon><PlusOutlined /></template>
+            新建应用
+          </a-button>
+        </div>
+        <div class="lp-searchBox">
+          <SearchOutlined class="lp-searchIcon" />
+          <a-input
+            :value="treeKeyword"
+            placeholder="搜索全部"
+            allow-clear
+            @update:value="(value) => (treeKeyword = String(value))"
+          />
+          <a-dropdown v-model:open="filterOpen" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <FilterOutlined :class="['lp-searchSuffix', sortMode !== 'default' || statusFilter !== 'all' ? 'is-active' : '']" />
+            <template #overlay>
+              <div class="lp-filterPanel">
+                <div
+                  v-for="option in SORT_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', sortMode === option.value ? 'is-active' : '']"
+                  @click="((sortMode = option.value), (filterOpen = false))"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+                <div class="lp-filterDivider" />
+                <div
+                  v-for="option in STATUS_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', statusFilter === option.value ? 'is-active' : '']"
+                  @click="setStatusFilter(option.value)"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
+        </div>
+        <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
+          <a-tree
+            block-node
+            :tree-data="treeData"
+            :selected-keys="[selectedFolder]"
+            v-model:expanded-keys="expandedKeys"
+            @select="onTreeSelect"
+          >
+            <template #title="node">
+              <span :class="['lp-treeNode', node.type === 'app' ? 'lp-treeNodeLeaf' : '']">
+                <span class="lp-treeIconSlot">
+                  <HomeFilled v-if="node.type === 'root'" class="lp-homeIcon" :style="{ fontSize: '14px' }" />
+                  <AppstoreOutlined
+                    v-else-if="node.type === 'app'"
+                    :style="{ color: '#247fff', fontSize: '14px' }"
+                  />
+                  <FolderFilled v-else :style="{ color: '#fab007', fontSize: '15px' }" />
+                </span>
+                <span class="lp-treeTextWrap">
+                  <a-input
+                    v-if="renamingPath === String(node.key)"
+                    ref="renameInput"
+                    v-model:value="renameText"
+                    class="lp-renameInput"
+                    size="small"
+                    :bordered="false"
+                    @click.stop
+                    @keydown.stop
+                    @press-enter="finishRename(String(node.key), true)"
+                    @blur="cancelRename"
+                    @focusout="cancelRename"
+                    @keydown.esc="finishRename(String(node.key), false)"
+                  />
+                  <template v-else>
+                    <span class="lp-treeNodeLabel" :title="String(node.title)">
+                      <template v-if="searchMode">
+                        <span
+                          v-for="(part, index) in highlightParts(String(node.title))"
+                          :key="index"
+                          :class="part.match ? 'lp-kw' : ''"
+                          >{{ part.text }}</span
+                        >
+                      </template>
+                      <template v-else>{{ node.title }}</template>
+                    </span>
+                    <span v-if="searchMode && node.subtitle" class="lp-treeNodeSub" :title="String(node.subtitle)">
+                      {{ node.subtitle }}
+                    </span>
+                  </template>
+                </span>
+                <template v-if="renamingPath !== String(node.key)">
+                  <span
+                    v-if="node.type !== 'root' && node.type !== 'app'"
+                    class="lp-treeActions"
+                    @click.stop
+                  >
+                    <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(node.key))">
+                      <PlusOutlined style="font-size: 11px" />
+                    </span>
+                    <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                      <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
+                      <template #overlay>
+                        <a-menu @click="(info: any) => onFolderMenu(info, String(node.key))">
+                          <a-menu-item key="rename">
+                            <template #icon><EditOutlined :style="{ fontSize: '16px' }" /></template>
+                            重命名
+                          </a-menu-item>
+                          <a-menu-item key="move">
+                            <template #icon><FolderOpenOutlined :style="{ fontSize: '16px' }" /></template>
+                            移动到
+                          </a-menu-item>
+                          <a-menu-item key="delete" danger>
+                            <template #icon><DeleteOutlined :style="{ fontSize: '16px' }" /></template>
+                            删除
+                          </a-menu-item>
+                        </a-menu>
+                      </template>
+                    </a-dropdown>
+                  </span>
+                </template>
+              </span>
+            </template>
+          </a-tree>
+        </div>
+      </div>
+
+      <div class="lp-resourceRight">
+        <div class="lp-crumb">
+          <span class="lp-link" @click="selectFolder('all')">全部应用</span>
+          <span v-for="(seg, index) in breadcrumb" :key="breadcrumb.slice(0, index + 1).join('/')">
+            <span style="margin: 0 4px">/</span>
+            <span class="lp-link" @click="selectFolder(breadcrumb.slice(0, index + 1).join('/'))">{{ seg }}</span>
+          </span>
+        </div>
+        <div class="lp-rightHeader">
+          <div class="lp-resTitleRow">
+            <span class="lp-resTitle">
+              <HomeFilled v-if="isRoot" class="lp-homeIcon" />
+              <FolderFilled v-else class="lp-folderIcon" />
+              {{ currentName }}
+            </span>
+          </div>
+          <span class="lp-resMeta lp-resMetaBelow">
+            <span>共 {{ meta.total }} 项</span>
+            <span>文件夹 {{ meta.folders }} 个</span>
+            <span>应用 {{ meta.apps }} 个</span>
+          </span>
+          <div v-if="!isRoot" class="lp-rightHeaderRight">
+            <a-button @click="createFolderInline()">
+              <template #icon><FolderTreeIcon /></template>
+              新建文件夹
+            </a-button>
+            <a-button type="primary" @click="openCreate">
+              <template #icon><PlusOutlined /></template>
+              新建应用
+            </a-button>
+          </div>
+        </div>
+
+        <div v-if="editing" style="display: flex; flex-direction: column; height: 100%; min-height: 0">
+          <div
+            style="display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0"
+          >
+            <a-button type="text" @click="closeEditor">
+              <template #icon><ArrowLeftOutlined /></template>
+              返回
+            </a-button>
+            <span style="font-size: 15px; font-weight: 600; color: rgba(26, 26, 26, 0.88)">
+              {{ isNew ? '新建应用' : editing.name }}
+            </span>
+            <a-tag :color="STATUS_META[editing.status]?.color">{{ STATUS_META[editing.status]?.text }}</a-tag>
+            <div style="flex: 1" />
+            <a-space>
+              <a-button :loading="saving" @click="saveEditing()">
+                <template #icon><SaveOutlined /></template>
+                保存
+              </a-button>
+              <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">取消发布</a-button>
+              <a-button v-else type="primary" @click="publish(editing)">
+                <template #icon><CloudUploadOutlined /></template>
+                发布
+              </a-button>
+            </a-space>
+          </div>
+
+          <div
+            style="display: flex; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid #f0f0f0"
+          >
+            <div style="width: 200px">
+              <div class="lp-filterLabel">应用名称</div>
+              <a-input :value="editing.name" @update:value="(value) => patch({ name: String(value) })" />
+            </div>
+            <div style="width: 160px">
+              <div class="lp-filterLabel">发布路由</div>
+              <a-input :value="editing.routeName" @update:value="(value) => patch({ routeName: String(value) })" />
+            </div>
+            <div style="width: 220px">
+              <div class="lp-filterLabel">数据源（数据库）</div>
+              <a-select
+                style="width: 100%"
+                :value="editing.databaseName || undefined"
+                placeholder="请选择数据库"
+                :options="databaseOptions"
+                @change="onDatabaseChange"
+              />
+            </div>
+            <div style="width: 200px">
+              <div class="lp-filterLabel">字段权限数据表</div>
+              <a-select
+                style="width: 100%"
+                :value="permTable || undefined"
+                :placeholder="editing.databaseName ? '请选择数据表' : '请先选数据库'"
+                :disabled="!editing.databaseName || isNew"
+                :options="permTableOptions"
+                @change="loadPermissions"
+              />
+            </div>
+            <div style="width: 120px">
+              <div class="lp-filterLabel">返回行数</div>
+              <a-input-number
+                style="width: 100%"
+                :min="1"
+                :max="5000"
+                :value="editing.previewRows"
+                @change="(value: any) => patch({ previewRows: value || 100 })"
+              />
+            </div>
+            <div style="flex: 1; min-width: 260px">
+              <div class="lp-filterLabel">发布地址</div>
+              <a-input read-only :value="editing.publishUrl || ''" placeholder="保存并发布后生成">
+                <template #suffix>
+                  <CopyOutlined style="cursor: pointer" @click="copyText(editing.publishUrl)" />
+                </template>
+              </a-input>
+            </div>
+          </div>
+
+          <div style="flex: 1; min-height: 0; display: flex; gap: 12px; padding-top: 12px">
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px">
+                <span style="font-size: 13px; font-weight: 500; color: rgba(26, 26, 26, 0.8)">页面代码</span>
+                <span style="font-size: 12px; color: rgba(26, 26, 26, 0.45)">
+                  支持 {database}、{appId}、{appName} 占位符
+                </span>
+              </div>
+              <textarea
+                :value="editing.htmlContent || ''"
+                spellcheck="false"
+                style="flex: 1; min-height: 320px; resize: none; border: 1px solid #e5e6eb; border-radius: 6px; padding: 14px; font-family: Consolas, 'Courier New', monospace; font-size: 13px; line-height: 1.6; background: #fff; outline: none"
+                @input="(event: any) => patch({ htmlContent: event.target.value })"
+              />
+            </div>
+
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px">
+                <span style="font-size: 13px; font-weight: 500; color: rgba(26, 26, 26, 0.8)">
+                  <EyeOutlined /> 页面预览
+                </span>
+                <div style="flex: 1" />
+                <a-button size="small" :loading="previewing" @click="refreshPreview()">刷新预览</a-button>
+              </div>
+              <div
+                style="flex: 1; min-height: 320px; background: #fff; border: 1px solid #e5e6eb; border-radius: 6px; overflow: hidden"
+              >
+                <iframe
+                  v-if="previewHtml"
+                  title="应用预览"
+                  :srcdoc="previewHtml"
+                  sandbox="allow-scripts allow-same-origin allow-forms"
+                  style="width: 100%; height: 100%; border: 0; min-height: 320px"
+                />
+                <a-empty
+                  v-else
+                  style="margin-top: 100px"
+                  :description="previewing ? '正在渲染…' : '点击「刷新预览」查看效果'"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top: 12px">
+            <a-collapse size="small" v-model:active-key="permActive">
+              <a-collapse-panel key="perm">
+                <template #header>
+                  <span><LockOutlined /> 字段权限（未命中角色的字段不会注入页面数据）</span>
+                </template>
+                <a-empty v-if="isNew" description="保存应用后可配置字段权限" />
+                <div v-else-if="permTable">
+                  <div style="display: flex; justify-content: flex-end; margin-bottom: 8px">
+                    <a-button size="small" type="primary" @click="savePerms">保存字段权限</a-button>
+                  </div>
+                  <a-table
+                    class="lp-table"
+                    row-key="fieldName"
+                    size="small"
+                    :pagination="false"
+                    :scroll="{ x: 'max-content', y: 240 }"
+                    :columns="permColumnsDef"
+                    :data-source="permRows"
+                  />
+                </div>
+                <a-empty v-else description="请选择字段权限数据表" />
+              </a-collapse-panel>
+            </a-collapse>
+          </div>
+        </div>
+
+        <div v-else style="display: flex; flex-direction: column; height: 100%; min-height: 0">
+          <FilterBar>
+            <span class="lp-filterLabel">应用名称:</span>
+            <a-input
+              :value="keyword"
+              placeholder="请输入"
+              allow-clear
+              style="width: 150px"
+              @update:value="onKeywordChange"
+            />
+            <span class="lp-filterLabel">状态:</span>
+            <a-select
+              :value="statusFilter"
+              style="width: 150px"
+              :options="STATUS_OPTIONS"
+              @change="onStatusChange"
+            />
+            <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="onQuery">查询</a-button>
+            <a-button type="text" style="padding-inline: 8px" @click="onReset">重置</a-button>
+            <button type="button" class="lp-iconBtn" @click="refresh">⟳ 刷新</button>
+            <div class="lp-spacer" />
+            <DensitySeg v-model:value="density" />
+          </FilterBar>
+          <div class="lp-tableWrap" style="padding-top: 12px">
+            <a-table
+              class="lp-table"
+              row-key="id"
+              :size="tableSize"
+              :loading="loading"
+              :columns="columns"
+              :data-source="sortedRows"
+              :pagination="false"
+              :scroll="{ x: 1400, y: 'calc(100vh - 330px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无应用，点击「新建应用」创建" /></template>
+            </a-table>
+          </div>
+          <TableFooter
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :total="total"
+            :total-text="`共 ${total} 项数据`"
+          />
+        </div>
+      </div>
+    </div>
+
+    <a-modal
+      class="lp-moveModal"
+      :width="540"
+      :title="moveTarget ? `将文件夹【${leafName(moveTarget)}】移动到` : '移动到'"
+      :open="Boolean(moveTarget)"
+      ok-text="确定"
+      cancel-text="取消"
+      @cancel="moveTarget = null"
+      @ok="submitMove"
+    >
+      <a-input
+        class="lp-moveSearch"
+        placeholder="搜索"
+        :value="moveKeyword"
+        allow-clear
+        style="margin-top: 4px; margin-bottom: 8px"
+        @update:value="(value) => (moveKeyword = String(value))"
+      >
+        <template #prefix><SearchOutlined style="color: rgba(26, 26, 26, 0.45)" /></template>
+      </a-input>
+      <div class="lp-moveList">
+        <div :class="['lp-moveItem', moveTo === '' ? 'is-active' : '']" @click="moveTo = ''">
+          <HomeFilled class="lp-moveHome" />
+          <span class="lp-moveName">全部应用</span>
+        </div>
+        <div
+          v-for="path in moveFolderOptions"
+          :key="path"
+          :class="['lp-moveItem', moveTo === path ? 'is-active' : '']"
+          @click="moveTo = path"
+        >
+          <FolderFilled :style="{ color: '#fab007', fontSize: '14px' }" />
+          <span class="lp-moveName" :title="path">{{ leafName(path) }}</span>
+        </div>
+      </div>
+    </a-modal>
+
+    <TechDocDrawer :open="docOpen" doc-id="app-html" @close="docOpen = false" />
+  </PageShell>
+</template>
+
+<script setup lang="ts">
+import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { Input, Modal, Select, Tag, Tooltip, message } from 'ant-design-vue';
+import {
+  AppstoreOutlined,
+  ArrowLeftOutlined,
+  CloudUploadOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  DownloadOutlined,
+  EditOutlined,
+  EyeOutlined,
+  FileTextOutlined,
+  FilterOutlined,
+  FolderFilled,
+  FolderOpenOutlined,
+  HomeFilled,
+  LockOutlined,
+  MoreOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  SearchOutlined,
+} from '@ant-design/icons-vue';
+import PageShell from '../../components/live/PageShell.vue';
+import FilterBar from '../../components/live/FilterBar.vue';
+import DensitySeg from '../../components/live/DensitySeg.vue';
+import TableFooter from '../../components/live/TableFooter.vue';
+import EmptyBlock from '../../components/live/EmptyBlock.vue';
+import FolderTreeIcon from '../../components/FolderTreeIcon.vue';
+import TechDocDrawer from '../../components/TechDocDrawer.vue';
+import { DEFAULT_HTML } from './appPublishDefaults';
+import {
+  appApi,
+  appFolderApi,
+  roleApi,
+  type AppFieldPermission,
+  type AppItem,
+  type FolderItem,
+  type PklColumn,
+} from '../../api';
+
+const STATUS_META: Record<string, { text: string; color: string }> = {
+  draft: { text: '草稿', color: 'default' },
+  published: { text: '已发布', color: 'success' },
+  offline: { text: '已下线', color: 'warning' },
+};
+
+const STATUS_OPTIONS = [
+  { label: '全部', value: 'all' },
+  { label: '已发布', value: 'published' },
+  { label: '草稿', value: 'draft' },
+  { label: '已下线', value: 'offline' },
+];
+
+const SORT_OPTIONS = [
+  { label: '默认排序', value: 'default' },
+  { label: '按创建时间排序', value: 'created' },
+  { label: '按编辑时间排序', value: 'updated' },
+  { label: '按名称排序', value: 'name' },
+];
+
+const emptyApp = (): AppItem => ({
+  id: '',
+  name: '',
+  code: '',
+  description: '',
+  routeName: '',
+  databaseName: '',
+  folder: '',
+  htmlContent: DEFAULT_HTML,
+  previewRows: 100,
+  status: 'draft',
+  owner: 'admin',
+  createdAt: '',
+  updatedAt: '',
+});
+
+interface FolderTreeNode {
+  path: string;
+  name: string;
+  children: FolderTreeNode[];
+}
+
+/** 把 "a/b/c" 形式的目录展开成树 */
+function buildFolderTree(paths: string[]): FolderTreeNode[] {
+  const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length);
+  const nodes = new Map<string, FolderTreeNode>();
+  const roots: FolderTreeNode[] = [];
+  sorted.forEach((path) => {
+    const parts = path.split('/').filter(Boolean);
+    parts.forEach((part, index) => {
+      const current = parts.slice(0, index + 1).join('/');
+      if (nodes.has(current)) return;
+      const node: FolderTreeNode = { path: current, name: part, children: [] };
+      nodes.set(current, node);
+      const parentPath = parts.slice(0, index).join('/');
+      const parent = parentPath ? nodes.get(parentPath) : undefined;
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    });
+  });
+  return roots;
+}
+
+const parentPathOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+const leafName = (path: string) => path.split('/').pop() || path;
+const byText = (a?: string, b?: string) => String(a ?? '').localeCompare(String(b ?? ''), 'zh-CN');
+const highlightParts = (text: string) => {
+  const key = treeSearch.value.trim();
+  if (!key) return [{ text, match: false }];
+  const parts: { text: string; match: boolean }[] = [];
+  const lower = text.toLowerCase();
+  const lowerKey = key.toLowerCase();
+  let cursor = 0;
+  let found = lower.indexOf(lowerKey, cursor);
+  while (found >= 0) {
+    if (found > cursor) parts.push({ text: text.slice(cursor, found), match: false });
+    parts.push({ text: text.slice(found, found + key.length), match: true });
+    cursor = found + key.length;
+    found = lower.indexOf(lowerKey, cursor);
+  }
+  if (cursor < text.length) parts.push({ text: text.slice(cursor), match: false });
+  return parts.length ? parts : [{ text, match: false }];
+};
+
+const rows = ref<AppItem[]>([]);
+const total = ref(0);
+const allApps = ref<AppItem[]>([]);
+const allTotal = ref(0);
+const folderItems = ref<FolderItem[]>([]);
+const loading = ref(false);
+const keyword = ref('');
+const treeKeyword = ref('');
+const treeSearch = ref('');
+const filterOpen = ref(false);
+const sortMode = ref('default');
+const statusFilter = ref('all');
+const page = ref(1);
+const pageSize = ref(20);
+const density = ref('standard');
+const docOpen = ref(false);
+const reloadKey = ref(0);
+const roles = ref<string[]>([]);
+const databases = ref<string[]>([]);
+
+const selectedFolder = ref('all');
+const expandedKeys = ref<(string | number)[]>(['all']);
+const renamingPath = ref<string | null>(null);
+const renameText = ref('');
+const renameDone = ref(false);
+const renameInput = ref<any>(null);
+const moveTarget = ref<string | null>(null);
+const moveTo = ref('');
+const moveKeyword = ref('');
+
+const editing = ref<AppItem | null>(null);
+const isNew = ref(false);
+const saving = ref(false);
+const previewHtml = ref('');
+const previewing = ref(false);
+
+const permTable = ref('');
+const permTables = ref<string[]>([]);
+const permColumns = ref<PklColumn[]>([]);
+const permRows = ref<AppFieldPermission[]>([]);
+const permActive = ref<string | undefined>(undefined);
+
+const tableSize = computed(() =>
+  density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
+);
+const searchMode = computed(() => !!treeSearch.value);
+const sortedRows = computed(() => {
+  const list = [...rows.value];
+  if (sortMode.value === 'created') return list.sort((a, b) => byText(b.createdAt, a.createdAt));
+  if (sortMode.value === 'updated') return list.sort((a, b) => byText(b.updatedAt, a.updatedAt));
+  if (sortMode.value === 'name') return list.sort((a, b) => byText(a.name, b.name));
+  return list;
+});
+const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
+const permTableOptions = computed(() => permTables.value.map((item) => ({ label: item, value: item })));
+
+const refresh = () => (reloadKey.value += 1);
+
+const load = async () => {
+  loading.value = true;
+  try {
+    const result = await appApi.list({
+      page: page.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined,
+      status: statusFilter.value === 'all' ? undefined : statusFilter.value,
+      folder: selectedFolder.value === 'all' ? undefined : selectedFolder.value,
+    });
+    rows.value = result.list;
+    total.value = result.total;
+  } catch (error) {
+    message.error(`应用列表加载失败：${(error as Error).message}`);
+  } finally {
+    loading.value = false;
+  }
+};
+
+/** 目录与全量应用（用于目录计数） */
+const loadFolderData = async () => {
+  try {
+    const [folders, all] = await Promise.all([appFolderApi.list(), appApi.list({ page: 1, pageSize: 500 })]);
+    folderItems.value = folders;
+    allApps.value = all.list;
+    allTotal.value = all.total;
+  } catch (error) {
+    message.error(`应用目录加载失败：${(error as Error).message}`);
+  }
+};
+
+onMounted(() => {
+  load();
+  loadFolderData();
+  appApi
+    .databases()
+    .then((list) => (databases.value = list))
+    .catch(() => (databases.value = []));
+  roleApi
+    .list()
+    .then((list) => (roles.value = list.map((role) => role.name)))
+    .catch(() => (roles.value = []));
+});
+
+let loadQueued = false;
+/** 与 React 版一致：编辑态不查列表，退出编辑或筛选变化时刷新（同一 tick 只发一次请求） */
+const scheduleLoad = () => {
+  if (editing.value || loadQueued) return;
+  loadQueued = true;
+  nextTick(() => {
+    loadQueued = false;
+    if (!editing.value) load();
+  });
+};
+
+watch([page, pageSize, statusFilter, selectedFolder, reloadKey], scheduleLoad);
+watch(editing, scheduleLoad);
+watch(reloadKey, loadFolderData);
+
+let keywordTimer: number | undefined;
+watch(keyword, (value) => {
+  window.clearTimeout(keywordTimer);
+  keywordTimer = window.setTimeout(() => {
+    page.value = 1;
+    scheduleLoad();
+  }, 300);
+});
+
+let treeKeywordTimer: number | undefined;
+watch(treeKeyword, (value) => {
+  window.clearTimeout(treeKeywordTimer);
+  treeKeywordTimer = window.setTimeout(() => {
+    treeSearch.value = String(value).trim();
+  }, 300);
+});
+
+const folderPaths = computed(() => {
+  const paths = new Set<string>();
+  const addPath = (path: string) => {
+    const parts = path.split('/').filter(Boolean);
+    parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join('/')));
+  };
+  folderItems.value.forEach((item) => addPath(item.path));
+  return Array.from(paths);
+});
+
+const folderTree = computed(() => buildFolderTree(folderPaths.value));
+
+/** 每个文件夹（含子文件夹）内的应用数量 */
+const folderCounts = computed(() => {
+  const map: Record<string, number> = {};
+  allApps.value.forEach((app) => {
+    const folder = (app.folder || '').replace(/^\/+|\/+$/g, '');
+    if (!folder) return;
+    const parts = folder.split('/').filter(Boolean);
+    parts.forEach((_, index) => {
+      const path = parts.slice(0, index + 1).join('/');
+      map[path] = (map[path] || 0) + 1;
+    });
+  });
+  return map;
+});
+
+const subFolderPaths = computed(() => {
+  if (selectedFolder.value === 'all') return [];
+  return folderPaths.value.filter((path) => parentPathOf(path) === selectedFolder.value);
+});
+
+const isRoot = computed(() => selectedFolder.value === 'all');
+const currentName = computed(() => (isRoot.value ? '全部应用' : leafName(selectedFolder.value)));
+const breadcrumb = computed(() => (isRoot.value ? [] : selectedFolder.value.split('/')));
+const meta = computed(() =>
+  isRoot.value
+    ? { total: allTotal.value + folderPaths.value.length, folders: folderPaths.value.length, apps: allTotal.value }
+    : { total: subFolderPaths.value.length + total.value, folders: subFolderPaths.value.length, apps: total.value },
+);
+
+const selectFolder = (path: string) => {
+  selectedFolder.value = path;
+  page.value = 1;
+  editing.value = null;
+  isNew.value = false;
+  previewHtml.value = '';
+  if (path !== 'all') {
+    const ancestors: string[] = ['all'];
+    let cursor = path;
+    while (cursor.includes('/')) {
+      cursor = parentPathOf(cursor);
+      ancestors.push(cursor);
+    }
+    expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...ancestors, path]));
+  } else {
+    expandedKeys.value = ['all'];
+  }
+};
+
+/** 点击即建：在当前选中目录下新建文件夹，随后内联重命名（对齐企业数据页） */
+const createFolderInline = async (parentPath?: string) => {
+  const parent = parentPath ?? (selectedFolder.value === 'all' ? '' : selectedFolder.value);
+  const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const path = parent ? `${parent}/新建文件夹_${suffix}` : `新建文件夹_${suffix}`;
+  try {
+    await appFolderApi.add(path);
+  } catch (error) {
+    message.error(`新建文件夹失败：${(error as Error).message}`);
+    return;
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', ...(parent ? [parent] : []), path]));
+  selectFolder(path);
+  await loadFolderData();
+  await nextTick();
+  startRename(path);
+};
+
+const startRename = (path: string) => {
+  renameDone.value = false;
+  renameText.value = leafName(path);
+  renamingPath.value = path;
+  document.removeEventListener('mousedown', onRenameOutside, true);
+  window.setTimeout(() => document.addEventListener('mousedown', onRenameOutside, true), 0);
+  nextTick(() => focusRenameInput());
+};
+
+/** 点击重命名输入框以外的任何地方：立即退出编辑态（不依赖组件 blur） */
+const onRenameOutside = (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.('input.lp-renameInput')) return;
+  cancelRename();
+};
+
+const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
+
+/** 树节点里的重命名输入框：等节点渲染出来后真正聚焦并全选默认名 */
+const focusRenameInput = (attempt = 0) => {
+  if (!renamingPath.value) return;
+  const raw: any = renameInput.value;
+  const inst = Array.isArray(raw) ? raw[0] : raw;
+  const input: HTMLInputElement | null =
+    inst instanceof HTMLInputElement
+      ? inst
+      : inst?.$el instanceof HTMLInputElement
+        ? inst.$el
+        : document.querySelector<HTMLInputElement>('input.lp-renameInput');
+  if (input) {
+    input.focus();
+    input.select();
+    return;
+  }
+  if (attempt < 15) window.setTimeout(() => focusRenameInput(attempt + 1), 60);
+};
+
+const finishRename = (path: string, commit: boolean) => {
+  if (renameDone.value) return;
+  renameDone.value = true;
+  if (commit) commitRename(path, renameText.value);
+  else renamingPath.value = null;
+};
+
+/** 点击别处或按 Esc：立即取消编辑态，不保留输入框 */
+const cancelRename = () => {
+  if (!renamingPath.value) return;
+  renameDone.value = true;
+  renamingPath.value = null;
+  unbindRenameOutside();
+};
+
+const commitRename = async (path: string, rawName: string) => {
+  const name = rawName.trim();
+  renamingPath.value = null;
+  unbindRenameOutside();
+  if (!name || name === leafName(path)) return;
+  try {
+    await appFolderApi.rename(path, name);
+  } catch (error) {
+    message.error(`重命名失败：${(error as Error).message}`);
+    return;
+  }
+  const parentPath = parentPathOf(path);
+  const newPath = parentPath ? `${parentPath}/${name}` : name;
+  if (selectedFolder.value === path || selectedFolder.value.startsWith(`${path}/`)) {
+    selectedFolder.value = `${newPath}${selectedFolder.value.slice(path.length)}`;
+  }
+  refresh();
+  message.success('文件夹已重命名');
+};
+
+const submitMove = async () => {
+  if (!moveTarget.value) return;
+  if (moveTo.value === parentPathOf(moveTarget.value)) {
+    moveTarget.value = null;
+    message.info('该文件夹已在目标位置');
+    return;
+  }
+  try {
+    await appFolderApi.move(moveTarget.value, moveTo.value);
+  } catch (error) {
+    message.error(`移动失败：${(error as Error).message}`);
+    return;
+  }
+  moveTarget.value = null;
+  refresh();
+  message.success('文件夹已移动');
+};
+
+const onFolderMenu = (info: any, path: string) => {
+  info?.domEvent?.stopPropagation?.();
+  if (info?.key === 'rename') startRename(path);
+  else if (info.key === 'move') {
+    moveTarget.value = path;
+    moveTo.value = '';
+    moveKeyword.value = '';
+  } else if (info.key === 'delete') {
+    removeFolder(path);
+  }
+};
+
+const removeFolder = (path: string) => {
+  Modal.confirm({
+    title: '删除文件夹',
+    content: `确定删除文件夹「${leafName(path)}」及其中的子文件夹、应用吗？`,
+    okText: '删除',
+    okButtonProps: { danger: true },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await appFolderApi.remove(path);
+      } catch (error) {
+        message.error(`删除失败：${(error as Error).message}`);
+        return;
+      }
+      if (selectedFolder.value === path || selectedFolder.value.startsWith(`${path}/`)) {
+        selectFolder(parentPathOf(path) || 'all');
+      }
+      refresh();
+      message.success('已删除');
+    },
+  });
+};
+
+const openCreate = () => {
+  editing.value = { ...emptyApp(), folder: selectedFolder.value === 'all' ? '' : selectedFolder.value };
+  isNew.value = true;
+  previewHtml.value = '';
+  permTable.value = '';
+  permTables.value = [];
+  permColumns.value = [];
+  permRows.value = [];
+};
+
+const openEditor = async (record: AppItem) => {
+  try {
+    const detail = await appApi.get(record.id);
+    editing.value = detail;
+    isNew.value = false;
+    previewHtml.value = '';
+    permTable.value = '';
+    permColumns.value = [];
+    permRows.value = [];
+    if (detail.databaseName) {
+      loadPermTables(detail.databaseName);
+    }
+    refreshPreview(detail);
+  } catch (error) {
+    message.error(`打开应用失败：${(error as Error).message}`);
+  }
+};
+
+const closeEditor = () => {
+  editing.value = null;
+  isNew.value = false;
+  previewHtml.value = '';
+};
+
+const patch = (value: Partial<AppItem>) => {
+  if (editing.value) editing.value = { ...editing.value, ...value };
+};
+
+const loadPermTables = async (database: string) => {
+  try {
+    permTables.value = await appApi.tables(database);
+  } catch (error) {
+    message.error(`读取数据库表失败：${(error as Error).message}`);
+  }
+};
+
+const onDatabaseChange = (value: any) => {
+  patch({ databaseName: String(value) });
+  permTable.value = '';
+  permColumns.value = [];
+  permRows.value = [];
+  loadPermTables(String(value));
+};
+
+const loadPermissions = async (table: any) => {
+  if (!editing.value || isNew.value) return;
+  const tableName = String(table);
+  permTable.value = tableName;
+  try {
+    const [columns, saved] = await Promise.all([
+      appApi.tableColumns(editing.value.databaseName, tableName),
+      appApi.fieldPermissions(editing.value.id),
+    ]);
+    const savedMap = new Map(
+      saved
+        .filter((item) => !item.tableName || item.tableName === tableName)
+        .map((item) => [item.fieldName, item]),
+    );
+    permColumns.value = columns.columns;
+    permRows.value = columns.columns.map((column) => ({
+      tableName: tableName,
+      fieldName: column.name,
+      allowedRoles: savedMap.get(column.name)?.allowedRoles || '',
+      note: savedMap.get(column.name)?.note || '',
+    }));
+  } catch (error) {
+    message.error(`读取字段失败：${(error as Error).message}`);
+  }
+};
+
+const savePerms = async () => {
+  if (!editing.value) return;
+  try {
+    await appApi.saveFieldPermissions(
+      editing.value.id,
+      permRows.value.filter((item) => item.allowedRoles).map((item) => ({ ...item, tableName: permTable.value })),
+    );
+    message.success('字段权限已保存');
+  } catch (error) {
+    message.error((error as Error).message);
+  }
+};
+
+const saveEditing = async (silent = false): Promise<AppItem | null> => {
+  if (!editing.value) return null;
+  if (!editing.value.name.trim()) {
+    message.warning('请输入应用名称');
+    return null;
+  }
+  saving.value = true;
+  try {
+    let saved: AppItem;
+    if (isNew.value) {
+      saved = await appApi.create({
+        name: editing.value.name,
+        code: editing.value.code || editing.value.name,
+        routeName: editing.value.routeName || undefined,
+        description: editing.value.description,
+        databaseName: editing.value.databaseName,
+        folder: editing.value.folder || (selectedFolder.value === 'all' ? '' : selectedFolder.value),
+        htmlContent: editing.value.htmlContent,
+        previewRows: editing.value.previewRows,
+      });
+      isNew.value = false;
+      message.success('应用已创建');
+    } else {
+      saved = await appApi.update(editing.value.id, {
+        name: editing.value.name,
+        description: editing.value.description,
+        routeName: editing.value.routeName,
+        databaseName: editing.value.databaseName,
+        htmlContent: editing.value.htmlContent,
+        previewRows: editing.value.previewRows,
+      });
+      if (!silent) message.success('已保存');
+    }
+    editing.value = saved;
+    refresh();
+    return saved;
+  } catch (error) {
+    message.error(`保存失败：${(error as Error).message}`);
+    return null;
+  } finally {
+    saving.value = false;
+  }
+};
+
+const refreshPreview = async (target?: AppItem) => {
+  const app = target || editing.value;
+  if (!app) return;
+  previewing.value = true;
+  try {
+    previewHtml.value = await appApi.preview({
+      appId: isNew.value ? undefined : app.id,
+      name: app.name,
+      databaseName: app.databaseName,
+      htmlContent: app.htmlContent,
+      previewRows: app.previewRows,
+    });
+  } catch (error) {
+    message.error(`预览失败：${(error as Error).message}`);
+  } finally {
+    previewing.value = false;
+  }
+};
+
+const publish = async (record: AppItem) => {
+  let target = record;
+  if (isNew.value) {
+    const saved = await saveEditing(true);
+    if (!saved) return;
+    target = saved;
+  }
+  try {
+    const result = await appApi.publish(target.id);
+    if (editing.value && editing.value.id === result.id) editing.value = result;
+    message.success('应用已发布');
+    refresh();
+    showApiKey(result);
+  } catch (error) {
+    message.error(`发布失败：${(error as Error).message}`);
+  }
+};
+
+/** 发布成功后弹窗展示 ApiKey，客户端请求应用必须在请求头带上该值。 */
+const showApiKey = (app: AppItem) => {
+  if (!app.apiKey) return;
+  Modal.success({
+    title: '应用已发布，请保存 ApiKey',
+    width: 500,
+    content: () =>
+      h('div', { style: 'line-height: 24px; margin-top: 8px' }, [
+        h('div', '请求该应用时必须在请求头携带：'),
+        h(
+          'div',
+          {
+            style:
+              'margin: 10px 0; padding: 8px 10px; background: #f5f7fa; border-radius: 6px; font-family: monospace; word-break: break-all',
+          },
+          `ApiKey: ${app.apiKey}`,
+        ),
+        h(
+          'div',
+          { style: 'color: rgba(26,26,26,.6)' },
+          '已发布应用不能修改代码，需先下线；重新发布后会刷新为该应用的 ApiKey。',
+        ),
+      ]),
+    okText: '我已保存',
+  });
+};
+
+const openEditorSafely = (record: AppItem) => {
+  if (record.status === 'published') {
+    message.warning('应用已发布，请先下线后再修改代码');
+    return;
+  }
+  openEditor(record);
+};
+
+const unpublish = async (record: AppItem) => {
+  try {
+    const result = await appApi.unpublish(record.id);
+    if (editing.value && editing.value.id === result.id) editing.value = result;
+    message.success('应用已取消发布');
+    refresh();
+  } catch (error) {
+    message.error(`取消发布失败：${(error as Error).message}`);
+  }
+};
+
+const remove = async (record: AppItem) => {
+  try {
+    await appApi.remove(record.id);
+    message.success('已删除');
+    refresh();
+  } catch (error) {
+    message.error((error as Error).message);
+  }
+};
+
+const copyText = async (text?: string) => {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success('发布地址已复制');
+  } catch {
+    message.info(text);
+  }
+};
+
+const onKeywordChange = (value: any) => {
+  keyword.value = String(value);
+  page.value = 1;
+};
+
+const onStatusChange = (value: any) => {
+  statusFilter.value = String(value);
+  page.value = 1;
+};
+
+const setStatusFilter = (value: string) => {
+  statusFilter.value = value;
+  filterOpen.value = false;
+  page.value = 1;
+};
+
+const onQuery = () => {
+  page.value = 1;
+  refresh();
+};
+
+const onReset = () => {
+  keyword.value = '';
+  statusFilter.value = 'all';
+  page.value = 1;
+  refresh();
+};
+
+const roleOptions = computed(() => roles.value.map((role) => ({ label: role, value: role })));
+
+const permColumnsDef = computed(() => [
+  { title: '字段名', dataIndex: 'fieldName', width: 220 },
+  {
+    title: '类型',
+    key: 'type',
+    width: 140,
+    customRender: ({ record }: any) =>
+      permColumns.value.find((column) => column.name === record.fieldName)?.type || '-',
+  },
+  {
+    title: '允许角色',
+    dataIndex: 'allowedRoles',
+    customRender: ({ text, record }: any) =>
+      h(Select, {
+        mode: 'tags',
+        size: 'small',
+        style: { width: '100%' },
+        placeholder: '留空表示不限制',
+        value: text ? String(text).split(',').filter(Boolean) : [],
+        options: roleOptions.value,
+        'onUpdate:value': (list: string[]) => {
+          permRows.value = permRows.value.map((item) =>
+            item.fieldName === record.fieldName ? { ...item, allowedRoles: list.join(',') } : item,
+          );
+        },
+      }),
+  },
+  {
+    title: '备注',
+    dataIndex: 'note',
+    width: 220,
+    customRender: ({ text, record }: any) =>
+      h(Input, {
+        size: 'small',
+        value: text,
+        'onUpdate:value': (value: string) => {
+          permRows.value = permRows.value.map((item) =>
+            item.fieldName === record.fieldName ? { ...item, note: String(value) } : item,
+          );
+        },
+      }),
+  },
+]);
+
+const columns = [
+  {
+    title: '应用名称',
+    dataIndex: 'name',
+    width: 260,
+    customRender: ({ text, record }: any) =>
+      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+        h('span', { class: 'lp-tableName', onClick: () => openEditorSafely(record) }, text),
+        h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.code),
+      ]),
+  },
+  { title: '发布路由', dataIndex: 'routeName', width: 150, ellipsis: true },
+  {
+    title: '绑定数据库',
+    dataIndex: 'databaseName',
+    width: 170,
+    customRender: ({ text }: any) =>
+      text || h('span', { style: 'color: rgba(26,26,26,.3)' }, '未选择'),
+  },
+  {
+    title: '状态',
+    dataIndex: 'status',
+    width: 110,
+    customRender: ({ text }: any) =>
+      h(Tag, { color: STATUS_META[text]?.color }, () => STATUS_META[text]?.text || text),
+  },
+  {
+    title: '发布地址',
+    dataIndex: 'publishUrl',
+    customRender: ({ text, record }: any) =>
+      record.status === 'published' && text
+        ? h('span', { style: 'display: inline-flex; align-items: center; gap: 6px; min-width: 0' }, [
+            h(Tooltip, { title: text }, { default: () => h('span', {
+              style:
+                'overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; color: rgba(0,112,243,.9)',
+            }, `/publish/${record.routeName}/${record.id}`) }),
+            h(CopyOutlined, { style: 'color: #0070f3; cursor: pointer', onClick: () => copyText(text) }),
+          ])
+        : h('span', { style: 'color: rgba(26,26,26,.3)' }, '-'),
+  },
+  { title: '更新时间', dataIndex: 'updatedAt', width: 175 },
+  {
+    title: '操作',
+    key: 'action',
+    width: 200,
+    fixed: 'right',
+    customRender: ({ record }: any) =>
+      h('span', [
+        record.status === 'published'
+          ? h('span', { class: 'lp-link', onClick: () => showApiKey(record) }, '查看ApiKey')
+          : h('span', { class: 'lp-link', onClick: () => openEditor(record) }, '编辑'),
+        h('span', { class: 'lp-opDivider' }),
+        record.status === 'published'
+          ? h('span', { class: 'lp-link', onClick: () => unpublish(record) }, '取消发布')
+          : h('span', { class: 'lp-link', onClick: () => publish(record) }, '发布'),
+        h('span', { class: 'lp-opDivider' }),
+        h('span', { class: 'lp-link-danger', onClick: () => remove(record) }, '删除'),
+      ]),
+  },
+];
+
+const treeData = computed(() => {
+  const matches = (name: string) => !treeSearch.value || name.includes(treeSearch.value);
+  const appNodes = (folder: string) =>
+    allApps.value
+      .filter((app) => (app.folder || '').replace(/^\/+|\/+$/g, '') === folder && matches(app.name))
+      .map((app) => ({
+        key: `app:${app.id}`,
+        title: app.name,
+        isLeaf: true,
+        type: 'app',
+        appId: app.id,
+        subtitle: app.folder ? `全部应用/${app.folder}` : '全部应用',
+      }));
+  const convert = (nodes: FolderTreeNode[]): any[] =>
+    nodes
+      .map((node) => ({ node, merged: [...convert(node.children), ...appNodes(node.path)] }))
+      .filter(({ node, merged }) => matches(node.name) || merged.length > 0)
+      .map(({ node, merged }) => ({
+        key: node.path,
+        title: node.name,
+        type: 'folder',
+        subtitle: ['全部应用', parentPathOf(node.path)].filter(Boolean).join('/'),
+        children: merged.length ? merged : undefined,
+      }));
+  const children = [...convert(folderTree.value), ...appNodes('')];
+  return [
+    {
+      key: 'all',
+      title: '全部应用',
+      type: 'root',
+      subtitle: '全部应用',
+      children: children.length ? children : undefined,
+    },
+  ];
+});
+
+/** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
+watch(treeData, () => {
+  if (!renamingPath.value) return;
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('input.lp-renameInput');
+    if (input && document.activeElement !== input) {
+      input.focus();
+      input.select();
+    }
+  });
+});
+
+onUnmounted(() => unbindRenameOutside());
+
+const onTreeSelect = (_keys: (string | number)[], info: any) => {
+  const node = info?.node?.dataRef ?? info?.node ?? {};
+  if (node.type === 'app' && node.appId) {
+    const app = allApps.value.find((item) => item.id === node.appId);
+    if (app) openEditorSafely(app);
+    return;
+  }
+  const key = String(node.key ?? '');
+  if (key) selectFolder(key);
+};
+
+const moveFolderOptions = computed(() => {
+  const keywordValue = moveKeyword.value.trim().toLowerCase();
+  return folderPaths.value
+    .filter(
+      (path) =>
+        (!moveTarget.value || (path !== moveTarget.value && !path.startsWith(`${moveTarget.value}/`))) &&
+        (!keywordValue || leafName(path).toLowerCase().includes(keywordValue)),
+    )
+    .sort((a, b) => a.localeCompare(b));
+});
+</script>

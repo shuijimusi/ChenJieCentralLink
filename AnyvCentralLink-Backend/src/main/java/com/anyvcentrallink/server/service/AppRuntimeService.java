@@ -1,0 +1,232 @@
+package com.anyvcentrallink.server.service;
+
+import com.anyvcentrallink.server.entity.AppEntity;
+import com.anyvcentrallink.server.entity.AppFieldPermissionEntity;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
+import com.anyvcentrallink.server.repository.AppFieldPermissionRepository;
+import com.anyvcentrallink.server.repository.AppRepository;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 应用运行时：发布校验、四参数校验、pkl 数据注入与字段级权限过滤。
+ * 未授权字段不会出现在返回结构中（整列不下发），而不是返回空值。
+ */
+@Service
+@RequiredArgsConstructor
+public class AppRuntimeService {
+
+    private final AppRepository appRepository;
+    private final AppFieldPermissionRepository fieldPermissionRepository;
+    private final DataConnectionRepository connectionRepository;
+    private final PklService pklService;
+    private final UserSyncService userSyncService;
+    private final ObjectMapper objectMapper;
+
+    @Value("${anyvcentrallink.publish.base-url}")
+    private String publishBaseUrl;
+
+    public AppEntity requirePublished(String route, String appId) {
+        AppEntity app = appRepository.findById(appId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "应用不存在: " + appId));
+        if (!"published".equalsIgnoreCase(app.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "应用未发布，无法访问");
+        }
+        if (route != null && !route.isBlank() && !route.equalsIgnoreCase(app.getRouteName())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "发布路由不匹配");
+        }
+        return app;
+    }
+
+    /** 四个参数名必须全部出现，值可以为空。 */
+    public void validateParams(String userName, String name, String department, String role) {
+        if (userName == null || name == null || department == null || role == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "缺少必要参数：UserName、Name、Department、Role 必须全部携带（可以为空）");
+        }
+    }
+
+    public String buildPublishUrl(AppEntity app) {
+        String route = app.getRouteName() == null || app.getRouteName().isBlank() ? "app" : app.getRouteName();
+        String base = publishBaseUrl == null ? "" : publishBaseUrl.replaceAll("/+$", "");
+        return base + "/publish/" + route + "/" + app.getId()
+                + "?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}";
+    }
+
+    public List<String> availableDatabases() {
+        Set<String> databases = new LinkedHashSet<>();
+        for (DataConnectionEntity connection : connectionRepository.findAll()) {
+            if (connection.getDatabase() != null && !connection.getDatabase().isBlank()) {
+                databases.add(connection.getDatabase().trim());
+            }
+        }
+        databases.addAll(pklService.listDatabases());
+        List<String> list = new ArrayList<>(databases);
+        Collections.sort(list);
+        return list;
+    }
+
+    public List<String> availableTables(String database) {
+        return pklService.listTables(database);
+    }
+
+    public RuntimeData loadData(AppEntity app, String database, String table, String fields,
+                                String userName, String name, String department, String role) {
+        String db = database == null || database.isBlank() ? app.getDatabaseName() : database;
+        if (db == null || db.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未指定数据库");
+        }
+        if (table == null || table.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未指定数据表");
+        }
+        userSyncService.sync(userName, name, department, role);
+        PklService.PklData data = pklService.read(db, table, resolveLimit(app));
+        Map<String, Set<String>> rules = permissionRules(app.getId(), table);
+        Set<String> roles = new LinkedHashSet<>(UserSyncService.splitRoles(role));
+        List<String> requested = splitFields(fields);
+
+        List<PklService.PklColumn> visibleColumns = new ArrayList<>();
+        List<String> hidden = new ArrayList<>();
+        for (PklService.PklColumn column : data.columns()) {
+            if (!requested.isEmpty() && requested.stream().noneMatch(f -> f.equalsIgnoreCase(column.name()))) {
+                continue;
+            }
+            Set<String> allowed = ruleFor(rules, column.name());
+            if (allowed != null && !allowed.isEmpty() && Collections.disjoint(allowed, roles)) {
+                hidden.add(column.name());
+                continue;
+            }
+            visibleColumns.add(column);
+        }
+        List<String> names = visibleColumns.stream().map(PklService.PklColumn::name).toList();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> row : data.rows()) {
+            Map<String, Object> filtered = new LinkedHashMap<>();
+            for (String column : names) {
+                filtered.put(column, row.get(column));
+            }
+            rows.add(filtered);
+        }
+        return new RuntimeData(app.getId(), db, table, visibleColumns, rows, hidden, data.total(), data.missing());
+    }
+
+    /** 生成运行时 HTML：替换 {database} 等占位符并注入应用上下文。 */
+    public String renderHtml(AppEntity app, String userName, String name, String department, String role) {
+        userSyncService.sync(userName, name, department, role);
+        String html = app.getHtmlContent();
+        if (html == null || html.isBlank()) {
+            html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
+                    + escape(app.getName()) + "</title></head><body>"
+                    + "<div style=\"padding:40px;font-family:system-ui\">应用「"
+                    + escape(app.getName()) + "」尚未配置页面内容。</div></body></html>";
+        }
+        String database = app.getDatabaseName() == null ? "" : app.getDatabaseName();
+        html = html.replace("{database}", database)
+                .replace("{appId}", app.getId())
+                .replace("{appName}", app.getName() == null ? "" : app.getName());
+
+        Map<String, Object> context = new LinkedHashMap<>();
+        context.put("appId", app.getId());
+        context.put("appName", app.getName());
+        context.put("database", database);
+        context.put("previewRows", resolveLimit(app));
+        context.put("dataApi", "/api/apps/runtime-data?appId=" + app.getId() + "&database="
+                + urlEncode(database) + "&UserName=" + urlEncode(userName) + "&Name=" + urlEncode(name)
+                + "&Department=" + urlEncode(department) + "&Role=" + urlEncode(role));
+        Map<String, Object> user = new LinkedHashMap<>();
+        user.put("UserName", userName);
+        user.put("Name", name);
+        user.put("Department", department);
+        user.put("Role", role);
+        context.put("user", user);
+        String bootstrap;
+        try {
+            bootstrap = "<script>window.__ANYVCENTRALLINK_APP__ = " + objectMapper.writeValueAsString(context)
+                    + ";</script>";
+        } catch (Exception e) {
+            bootstrap = "<script>window.__ANYVCENTRALLINK_APP__ = {};</script>";
+        }
+        if (html.toLowerCase(Locale.ROOT).contains("</head>")) {
+            html = html.replaceFirst("(?i)</head>", bootstrap + "</head>");
+        } else {
+            html = bootstrap + html;
+        }
+        return html;
+    }
+
+    private int resolveLimit(AppEntity app) {
+        Integer rows = app.getPreviewRows();
+        if (rows == null || rows <= 0) {
+            return 500;
+        }
+        return Math.min(rows, 5000);
+    }
+
+    private Map<String, Set<String>> permissionRules(String appId, String table) {
+        Map<String, Set<String>> rules = new LinkedHashMap<>();
+        for (AppFieldPermissionEntity item : fieldPermissionRepository.findByAppIdOrderByTableNameAscFieldNameAsc(appId)) {
+            if (item.getTableName() != null && !item.getTableName().isBlank()
+                    && !item.getTableName().equalsIgnoreCase(table)) {
+                continue;
+            }
+            rules.put(item.getFieldName().toLowerCase(Locale.ROOT), parseRoles(item.getAllowedRoles()));
+        }
+        return rules;
+    }
+
+    private Set<String> ruleFor(Map<String, Set<String>> rules, String column) {
+        return rules.get(column.toLowerCase(Locale.ROOT));
+    }
+
+    private Set<String> parseRoles(String value) {
+        return new LinkedHashSet<>(UserSyncService.splitRoles(value));
+    }
+
+    private List<String> splitFields(String fields) {
+        List<String> list = new ArrayList<>();
+        if (fields == null || fields.isBlank()) {
+            return list;
+        }
+        for (String item : fields.split(",")) {
+            String value = item.trim();
+            if (!value.isEmpty()) {
+                list.add(value);
+            }
+        }
+        return list;
+    }
+
+    private String urlEncode(String value) {
+        try {
+            return java.net.URLEncoder.encode(value == null ? "" : value, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String escape(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    public record RuntimeData(String appId, String database, String table,
+                              List<PklService.PklColumn> columns, List<Map<String, Object>> rows,
+                              List<String> hiddenFields, long total, boolean missing) {
+    }
+}

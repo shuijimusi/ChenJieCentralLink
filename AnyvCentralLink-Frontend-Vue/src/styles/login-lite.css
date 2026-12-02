@@ -1,0 +1,169 @@
+/* 登录首页：按参考站（950×591 卡片、左 400 背景图、右 440 表单）1:1 复刻 */
+.lite-login {
+  position: relative;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  background: linear-gradient(135deg, #e6f6ff 0%, #f5f5f5 50%, #f5f5f5 100%);
+  font-family: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  color: rgba(26, 26, 26, 0.88);
+}
+
+.lite-login-settings {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 10;
+}
+
+.lite-login-card {
+  display: flex;
+  justify-content: flex-start;
+  align-items: flex-start;
+  width: 950px;
+  height: 591px;
+  border-radius: 8px;
+  background: #fff;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.lite-login-img {
+  width: 400px;
+  height: 591px;
+  flex: 0 0 400px;
+  overflow: hidden;
+}
+
+.lite-login-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.lite-login-form {
+  flex: 1;
+  height: 100%;
+  padding: 96px 63px 32px 40px;
+  box-sizing: border-box;
+}
+
+.lite-login-form-inner {
+  width: 440px;
+}
+
+.lite-login-title {
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 28px;
+  line-height: 44px;
+  letter-spacing: 0;
+  color: rgba(26, 26, 26, 0.88);
+  padding-bottom: 20px;
+  white-space: nowrap;
+}
+
+.lite-login-item {
+  margin-bottom: 16px;
+}
+
+.lite-login-form .ant-input-affix-wrapper {
+  height: 44px;
+  padding: 4px 11px 4px 16px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: rgba(26, 26, 26, 0.02);
+  box-shadow: none;
+}
+
+.lite-login-form .ant-input-affix-wrapper:hover,
+.lite-login-form .ant-input-affix-wrapper-focused {
+  border-color: rgba(26, 26, 26, 0.12);
+  background: rgba(26, 26, 26, 0.02);
+  box-shadow: none;
+}
+
+.lite-login-form .ant-input-affix-wrapper .ant-input {
+  font-size: 13px;
+  line-height: 20px;
+  background: transparent;
+  color: rgba(26, 26, 26, 0.88);
+}
+
+.lite-login-form .ant-input-affix-wrapper .ant-input::placeholder {
+  color: rgba(26, 26, 26, 0.35);
+}
+
+.lite-login-form .ant-input-prefix {
+  margin-inline-end: 8px;
+  font-size: 18px;
+  color: rgba(26, 26, 26, 0.5);
+}
+
+.lite-login-form .ant-input-password-icon {
+  color: rgba(26, 26, 26, 0.45);
+}
+
+.lite-login-check {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 22px;
+  margin-bottom: 16px;
+}
+
+.lite-login-check .ant-checkbox-wrapper .ant-checkbox-label {
+  font-size: 14px;
+  line-height: 20px;
+  color: rgba(26, 26, 26, 0.88);
+  padding-inline-start: 8px;
+}
+
+.lite-login-lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: rgba(26, 26, 26, 0.88);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lite-login-btn.ant-btn {
+  width: 100%;
+  height: 44px;
+  margin-top: 20px;
+  padding: 12px 16px;
+  border-radius: 6px;
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 28px;
+  background: #0070f3;
+  border-color: #0070f3;
+  box-shadow: none;
+}
+
+.lite-login-btn.ant-btn:hover {
+  background: #1a80f5;
+  border-color: #1a80f5;
+}
+
+@media (max-width: 1000px) {
+  .lite-login-card {
+    transform: scale(0.78);
+  }
+}
+
+@media (max-width: 800px) {
+  .lite-login-card {
+    transform: scale(0.58);
+  }
+}

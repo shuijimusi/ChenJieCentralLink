@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>数据应用示例</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: #f5f7fa; color: #1f2733;
+      font-family: Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    .card { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 10px; padding: 20px 24px;
+      box-shadow: 0 1px 3px rgba(16, 24, 40, .08); }
+    h1 { margin: 0 0 4px; font-size: 18px; font-weight: 600; }
+    .sub { color: #667085; font-size: 13px; margin-bottom: 20px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-bottom: 18px; }
+    label { display: block; font-size: 12px; color: #667085; margin-bottom: 4px; }
+    input, select { height: 32px; padding: 0 10px; border: 1px solid #d0d5dd; border-radius: 6px; font-size: 13px; min-width: 160px; }
+    button { height: 32px; padding: 0 14px; border: 0; border-radius: 6px; background: #1677ff; color: #fff;
+      font-size: 13px; cursor: pointer; }
+    button:hover { background: #4096ff; }
+    .chart { display: flex; align-items: flex-end; gap: 16px; height: 260px; padding: 12px 4px;
+      border-bottom: 1px solid #eaecf0; }
+    .bar-wrap { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 6px; }
+    .bar { width: 100%; max-width: 56px; background: linear-gradient(180deg, #69b1ff, #1677ff); border-radius: 4px 4px 0 0; min-height: 2px; transition: height .3s; }
+    .bar-label { font-size: 12px; color: #475467; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .value { font-size: 12px; color: #101828; }
+    .empty { padding: 48px 0; text-align: center; color: #98a2b3; font-size: 13px; }
+    .hint { margin-top: 16px; padding: 10px 12px; background: #f9fafb; border-radius: 6px; color: #667085; font-size: 12px; line-height: 1.7; }
+    .hidden-tip { margin-top: 8px; color: #b54708; font-size: 12px; }
+    code { background: #f2f4f7; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <h1>数据应用示例</h1>
+  <div class="sub">当前数据库：<code>{database}</code>　数据来自数据源 pkl，按 ERP 权限列级过滤后注入。</div>
+
+  <div class="toolbar">
+    <div>
+      <label>数据表</label>
+      <input id="tableName" value="示例表" />
+    </div>
+    <div>
+      <label>维度字段</label>
+      <input id="dimField" value="名称" />
+    </div>
+    <div>
+      <label>数值字段</label>
+      <input id="valueField" value="金额" />
+    </div>
+    <button id="refresh">刷新图表</button>
+  </div>
+
+  <div id="chart" class="chart"></div>
+  <div id="hiddenTip" class="hidden-tip"></div>
+
+  <div class="hint">
+    对接说明：页面通过 <code>window.__ANYVCENTRALLINK_APP__.dataApi</code> 请求
+    <code>GET /api/apps/runtime-data</code>，参数包含 appId、database、table、fields，
+    以及发布链接中必须携带的 UserName / Name / Department / Role。<br />
+    模板占位符：<code>{database}</code> 由应用绑定的数据库自动替换；
+    字段列可写成 <code>{database}.表名.字段名</code>，发布后由平台注入 pkl 数据。<br />
+    无权限字段会被整列移除，前端拿到的数据中不包含该字段。
+  </div>
+</div>
+
+<script>
+(function () {
+  var APP = window.__ANYVCENTRALLINK_APP__ || {};
+  var chart = document.getElementById('chart');
+  var hiddenTip = document.getElementById('hiddenTip');
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function render(rows, dim, value, hidden) {
+    chart.innerHTML = '';
+    if (!rows || !rows.length) {
+      chart.innerHTML = '<div class="empty">暂无数据，请确认数据表已同步为 pkl。</div>';
+      hiddenTip.textContent = '';
+      return;
+    }
+    var values = rows.map(function (r) { return Number(r[value]); });
+    var max = Math.max.apply(null, values.filter(function (v) { return !isNaN(v); }).concat([0]));
+    rows.forEach(function (row) {
+      var amount = Number(row[value]);
+      var height = max > 0 && !isNaN(amount) ? Math.max((amount / max) * 190, 2) : 2;
+      var wrap = document.createElement('div');
+      wrap.className = 'bar-wrap';
+      wrap.innerHTML =
+        '<div class="value">' + esc(isNaN(amount) ? '-' : amount) + '</div>' +
+        '<div class="bar" style="height:' + height + 'px"></div>' +
+        '<div class="bar-label" title="' + esc(row[dim]) + '">' + esc(row[dim]) + '</div>';
+      chart.appendChild(wrap);
+    });
+    hiddenTip.textContent = hidden && hidden.length
+      ? '按当前角色，以下字段未下发：' + hidden.join('、')
+      : '';
+  }
+
+  function load() {
+    var table = document.getElementById('tableName').value.trim();
+    var dim = document.getElementById('dimField').value.trim();
+    var value = document.getElementById('valueField').value.trim();
+    if (!APP.dataApi) {
+      render([], dim, value, []);
+      return;
+    }
+    var url = APP.dataApi + '&table=' + encodeURIComponent(table) + '&fields=' + encodeURIComponent(dim + ',' + value);
+    fetch(url).then(function (res) {
+      if (!res.ok) { throw new Error('HTTP ' + res.status); }
+      return res.json();
+    }).then(function (payload) {
+      render(payload.rows || [], dim, value, payload.hiddenFields || []);
+    }).catch(function (err) {
+      chart.innerHTML = '<div class="empty">加载失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  document.getElementById('refresh').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>

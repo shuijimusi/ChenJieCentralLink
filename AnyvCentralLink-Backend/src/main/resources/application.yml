@@ -1,0 +1,77 @@
+server:
+  # 显式绑定 IPv4，保证 http://127.0.0.1:5181 可访问
+  address: 0.0.0.0
+  port: 5181
+  error:
+    include-message: always
+
+spring:
+  application:
+    name: anyvcentrallink-server
+  servlet:
+    multipart:
+      # 安卓 / 电脑安装包上传上限
+      max-file-size: 512MB
+      max-request-size: 512MB
+  datasource:
+    # 全平台只使用一个数据库：SQL Server 实例 ANYV（5433）下的 anyvcentrallink 库
+    url: "${DB_URL:jdbc:sqlserver://localhost:5433;databaseName=anyvcentrallink;encrypt=true;trustServerCertificate=true}"
+    username: "${DB_USERNAME:anyvcentrallink}"
+    password: "${DB_PASSWORD:AnyvCentralLink@123}"
+    driver-class-name: com.microsoft.sqlserver.jdbc.SQLServerDriver
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+  sql:
+    init:
+      # 首次启动自动执行 schema.sql / data.sql（脚本本身幂等，可重复启动）
+      mode: "${SQL_INIT_MODE:always}"
+      encoding: UTF-8
+      continue-on-error: false
+
+# 若依模块（com.ruoyi.*）：mapper XML 与分页
+mybatis-plus:
+  mapper-locations: "classpath*:mapper/**/*.xml"
+  # mapper XML 里直接写实体别名（SysUser/SysConfig 等），需扫描若依 domain 包
+  type-aliases-package: "com.ruoyi.**.domain,com.anyvcentrallink.server.entity,com.anyvcentrallink.server.legacy.entity"
+  configuration:
+    map-underscore-to-camel-case: true
+    jdbc-type-for-null: "NULL"
+
+pagehelper:
+  helper-dialect: sqlserver
+  reasonable: true
+  support-methods-arguments: true
+  params: count=countSql
+
+# 若依文件上传配置（CommonController 使用）
+ruoyi:
+  name: AnyvCentralLink
+  version: 1.0.0
+  copyright-year: 2026
+  profile: "${RUOYI_UPLOAD_DIR:${user.dir}/data/ruoyi-upload}"
+
+logging:
+  level:
+    com.anyvcentrallink: info
+
+anyvcentrallink:
+  pkl:
+    # 所有数据以 pkl 落盘，结构与原生 PostgreSQL 的 data 目录一致，放在工程 data 目录下
+    root: "${PKL_ROOT:${user.dir}/data/pkl}"
+    # pkl 读写桥接脚本：打包在 resources/scripts 下，启动时释放到该目录
+    script-dir: "${PKL_SCRIPT_DIR:${user.dir}/data/scripts}"
+    python: "${PKL_PYTHON:python}"
+  publish:
+    # 发布地址前缀，部署时可改为实际 IP/端口（默认单端口 5181）
+    base-url: "${PUBLISH_BASE_URL:http://127.0.0.1:5181}"
+  mcp:
+    # MCP 工具脚本目录，可被页面参数覆盖
+    script-dir: "${MCP_SCRIPT_DIR:${user.dir}/data/mcp}"
+  download:
+    # 应用安装包存放目录
+    dir: "${DOWNLOAD_DIR:${user.dir}/data/downloads}"

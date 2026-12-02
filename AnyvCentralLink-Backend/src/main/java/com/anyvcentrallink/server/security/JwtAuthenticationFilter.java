@@ -1,0 +1,84 @@
+package com.anyvcentrallink.server.security;
+
+import com.anyvcentrallink.server.entity.UserEntity;
+import com.anyvcentrallink.server.repository.UserRepository;
+import com.ruoyi.framework.web.service.OnlineSessionRegistry;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 把 JWT（或兼容旧版纯用户名 token）解析成 SecurityContext 中的认证信息。
+ */
+@Component
+@RequiredArgsConstructor
+public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    private final JwtService jwtService;
+    private final UserRepository userRepository;
+    private final OnlineSessionRegistry onlineSessionRegistry;
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        if (SecurityContextHolder.getContext().getAuthentication() == null) {
+            String header = request.getHeader("Authorization");
+            String token = null;
+            if (StringUtils.hasText(header) && header.startsWith("Bearer ")) {
+                token = header.substring(7).trim();
+            }
+            if (!StringUtils.hasText(token)) {
+                token = request.getParameter("token");
+            }
+            if (StringUtils.hasText(token)) {
+                java.util.Optional<String> parsed = jwtService.parse(token);
+                if (parsed.isPresent()) {
+                    // 已被强制下线的 JWT 不再认证
+                    if (onlineSessionRegistry.isRevoked(token)) {
+                        chain.doFilter(request, response);
+                        return;
+                    }
+                    authenticate(parsed.get());
+                    onlineSessionRegistry.touch(token, parsed.get(), request);
+                } else {
+                    // 兼容旧版纯用户名 token
+                    authenticate(token);
+                }
+            }
+        }
+        chain.doFilter(request, response);
+    }
+
+    /** 应用发布 / MCP 运行时传入的 UserName 也在这里落到同一套安全上下文。 */
+    static void authenticate(UserEntity user) {
+        List<SimpleGrantedAuthority> authorities = new ArrayList<>();
+        if (user.getRoles() != null) {
+            user.getRoles().forEach(role -> authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+        }
+        if ("admin".equalsIgnoreCase(user.getUsername())) {
+            authorities.add(new SimpleGrantedAuthority("ROLE_admin"));
+        }
+        UsernamePasswordAuthenticationToken authentication =
+                new UsernamePasswordAuthenticationToken(user.getUsername(), null, authorities);
+        SecurityContextHolder.getContext().setAuthentication(authentication);
+    }
+
+    private void authenticate(String username) {
+        if (!StringUtils.hasText(username)) {
+            return;
+        }
+        userRepository.findFirstByUsername(username).ifPresent(JwtAuthenticationFilter::authenticate);
+    }
+}

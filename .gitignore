@@ -1,0 +1,30 @@
+# AnyvCentralLink：仓库只维护前后端源码，其余目录不进版本库
+/打包启动全流程.bat
+/打包安装包.bat
+/packaging/
+/data/
+/.screenshots/
+/spec.md
+/aiExecuteSpec.md
+
+# 前端
+/AnyvCentralLink-Frontend-Vue/node_modules/
+/AnyvCentralLink-Frontend-Vue/dist/
+/AnyvCentralLink-Frontend-Vue/*.timestamp-*.mjs
+/AnyvCentralLink-Frontend-Vue/.vite/
+
+# 后端
+/AnyvCentralLink-Backend/target/
+/AnyvCentralLink-Backend/logs/
+/AnyvCentralLink-Backend/sqlserver/
+/AnyvCentralLink-Backend/data/
+**/*.mdf
+**/*.ldf
+**/*.bak
+# 历史遗留的前端构建产物，构建时由 -Dfrontend.dist.dir 注入，不入库
+/AnyvCentralLink-Backend/src/main/resources/static/
+
+# 通用
+**/*.log
+**/.DS_Store
+**/Thumbs.db

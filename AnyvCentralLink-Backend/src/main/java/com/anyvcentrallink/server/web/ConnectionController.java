@@ -1,0 +1,161 @@
+package com.anyvcentrallink.server.web;
+
+import com.anyvcentrallink.server.common.Filters;
+import com.anyvcentrallink.server.common.MergeUtil;
+import com.anyvcentrallink.server.common.PageResult;
+import com.anyvcentrallink.server.common.PageableUtil;
+import com.anyvcentrallink.server.common.TimeUtil;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
+import com.anyvcentrallink.server.service.JdbcSupport;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/connections")
+@RequiredArgsConstructor
+public class ConnectionController {
+
+    private final DataConnectionRepository repo;
+    private final JdbcSupport jdbc;
+
+    @GetMapping
+    public PageResult<DataConnectionEntity> list(@RequestParam(defaultValue = "1") int page,
+                                                 @RequestParam(defaultValue = "10") int pageSize,
+                                                 @RequestParam(required = false) String keyword,
+                                                 @RequestParam(required = false) String type,
+                                                 @RequestParam(required = false) String category) {
+        Specification<DataConnectionEntity> spec = (root, query, cb) -> cb.conjunction();
+        if (Filters.present(keyword)) {
+            spec = spec.and(Filters.keyword(keyword, "name", "type", "host", "database"));
+        }
+        if (Filters.present(type)) {
+            String prefix = type.trim() + "%";
+            spec = spec.and((root, query, cb) -> cb.like(cb.lower(root.<String>get("type")), prefix.toLowerCase()));
+        }
+        if (Filters.present(category)) {
+            String value = category.trim();
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("category"), value));
+        } else {
+            // 平台自建数据库连接仅内部使用，不在数据库连接列表展示
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.isNull(root.get("category")),
+                    cb.notEqual(root.get("category"), "internal")));
+        }
+        Page<DataConnectionEntity> result = repo.findAll(spec,
+                PageableUtil.of(page, pageSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
+        return new PageResult<>(result.getContent(), result.getTotalElements());
+    }
+
+    @PostMapping
+    public DataConnectionEntity create(@RequestBody DataConnectionEntity body) {
+        body.setId(null);
+        body.setId("c" + System.currentTimeMillis());
+        if (body.getName() == null || body.getName().isBlank()) {
+            body.setName("新建连接");
+        }
+        if (body.getType() == null || body.getType().isBlank()) {
+            body.setType("SQL Server");
+        }
+        if (body.getHost() == null) {
+            body.setHost("");
+        }
+        if (body.getPort() == null || body.getPort().isBlank()) {
+            body.setPort("1433");
+        }
+        if (body.getDatabase() == null) {
+            body.setDatabase("");
+        }
+        if (body.getUsername() == null) {
+            body.setUsername("");
+        }
+        if (body.getStatus() == null) {
+            body.setStatus("ok");
+        }
+        if (body.getCategory() == null || body.getCategory().isBlank()) {
+            body.setCategory(body.getType() != null && body.getType().toLowerCase().contains("金蝶")
+                    ? "kingdee" : "database");
+        }
+        if (body.getSyncMode() == null || body.getSyncMode().isBlank()) {
+            body.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        }
+        if (com.anyvcentrallink.server.common.SyncMode.PUBSUB.equalsIgnoreCase(body.getSyncMode())
+                && (body.getPubsubType() == null || body.getPubsubType().isBlank())) {
+            body.setPubsubType(com.anyvcentrallink.server.common.SyncMode.SUB_TRIGGER);
+        }
+        if (body.getCreator() == null) {
+            body.setCreator("开发人员");
+        }
+        body.setUpdatedAt(TimeUtil.now());
+        return repo.save(body);
+    }
+
+    @PutMapping
+    public DataConnectionEntity update(@RequestBody DataConnectionEntity body) {
+        if (body.getId() == null || body.getId().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "id 不能为空");
+        }
+        return updateById(body.getId(), body);
+    }
+
+    @PutMapping("/{id}")
+    public DataConnectionEntity updateById(@PathVariable String id, @RequestBody DataConnectionEntity body) {
+        DataConnectionEntity existing = find(id);
+        MergeUtil.copyNonNull(body, existing);
+        existing.setUpdatedAt(TimeUtil.now());
+        return repo.save(existing);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable String id) {
+        repo.deleteById(id);
+    }
+
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void deleteByQuery(@RequestParam String id) {
+        repo.deleteById(id);
+    }
+
+    @PostMapping("/{id}/test")
+    public boolean test(@PathVariable String id) {
+        DataConnectionEntity conn = find(id);
+        boolean ok = jdbc.testConnection(id);
+        conn.setStatus(ok ? "ok" : "error");
+        conn.setUpdatedAt(TimeUtil.now());
+        repo.save(conn);
+        return ok;
+    }
+
+    /** 表单直测：未保存的新连接按当前表单配置测试，成功后不落库。 */
+    @PostMapping("/test")
+    public boolean testDraft(@RequestBody DataConnectionEntity body) {
+        return jdbc.testConnection(body);
+    }
+
+    /** 表单「获取列表」：按当前表单配置读取服务器数据库列表。 */
+    @PostMapping("/databases")
+    public java.util.List<String> databases(@RequestBody DataConnectionEntity body) {
+        return jdbc.listDatabases(body);
+    }
+
+    private DataConnectionEntity find(String id) {
+        return repo.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "连接不存在: " + id));
+    }
+}

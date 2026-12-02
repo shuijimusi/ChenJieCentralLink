@@ -1,0 +1,421 @@
+/* ============================================================================
+   卡片列表通用样式（连接器 / 连接流 / 定时任务 / 技能 共用）
+
+   用法（必须在 <style lang="scss" scoped> 里引入）：
+     @use '../components/cardList' as *;
+   ⚠️ 必须用 @use，不能用 @import —— 后者已被 Dart Sass 标记废弃（3.0 移除）。
+   ⚠️ 样式块必须带 lang="scss"，否则 @use 无法编译。
+
+   设计口径（与技能管理页保持一致）：
+     主色 #409EFF = Element Plus primary，一律走 var(--el-color-primary) 等主题变量，
+     不写死 hex，主题切换时自动跟随。
+   ============================================================================ */
+
+/* ============ 头部：标题 + 副标题 + 搜索 + 操作 ============ */
+.cl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+/* 技能页头部左侧容器：min-width:0 让它在 flex 行里可以被压缩，长标题不会把右侧操作挤出换行 */
+.cl-head-left {
+  min-width: 0;
+}
+
+.cl-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--el-text-color-primary);
+}
+
+.cl-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.cl-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cl-search {
+  width: 260px;
+}
+
+.cl-search-icon {
+  cursor: pointer;
+  color: var(--el-text-color-placeholder);
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
+/* ============ 筛选行 ============ */
+.cl-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.cl-filter-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cl-filter-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.cl-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cl-chip {
+  padding: 4px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border: 1px solid transparent;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all .18s;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
+.cl-chip-active {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+  font-weight: 500;
+}
+
+/* ============ 批量操作条（仅批量管理模式下出现） ============ */
+.cl-batchbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 8px 14px;
+  border: 1px solid var(--el-color-primary-light-5);
+  border-radius: 8px;
+  background: var(--el-color-primary-light-9);
+}
+
+.cl-batchbar-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--el-color-primary);
+
+  strong {
+    font-weight: 600;
+  }
+}
+
+.cl-batchbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ============ 卡片网格 ============ */
+.cl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  min-height: 160px;
+}
+
+.cl-empty {
+  grid-column: 1 / -1;
+}
+
+.cl-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  transition: box-shadow .2s, border-color .2s, transform .2s;
+
+  &:hover {
+    border-color: var(--el-color-primary-light-5);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, .08);
+    transform: translateY(-2px);
+  }
+}
+
+/* 可点击（批量管理时点卡片=勾选；普通态点卡片=进配置页） */
+.cl-card-clickable {
+  cursor: pointer;
+}
+
+/* 选中态：批量管理下勾选的卡片 */
+.cl-card-active,
+.cl-card-active:hover {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 2px var(--el-color-primary-light-7), 0 6px 18px rgba(0, 0, 0, .08);
+}
+
+/* 卡片右上角的勾选框容器（仅批量管理模式显示）。
+   刻意包一层 span 而不是把 class 直接给 el-checkbox：
+   ① 点击拦截 @click.stop 挂在这层，不依赖 el-checkbox 是否把事件透传到根节点；
+   ② el-checkbox 自带 margin-right: 30px，包一层才好干净地归零。 */
+.cl-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2;
+  line-height: 1;
+
+  :deep(.el-checkbox) {
+    margin-right: 0;
+    height: auto;
+  }
+}
+
+.cl-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cl-avatar {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff;
+  border-radius: 10px;
+  user-select: none;
+}
+
+.cl-card-title {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 批量管理模式下右上角有勾选框，标题要让出位置（只在带勾选框时生效，
+   否则技能页这种没有勾选框的卡片会被白白挤窄 22px） */
+.cl-card-has-check .cl-card-title {
+  padding-right: 22px;
+}
+
+.cl-name {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cl-tags {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cl-tag {
+  display: inline-block;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: 4px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-tag-on {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+
+.cl-tag-off {
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+}
+
+/* 中性信息标签：类型 / 协议 / 分类 等，用主色系做区分 */
+.cl-tag-info {
+  color: #409EFF;
+  background: #eef2ff;
+}
+
+.cl-desc {
+  flex: 1;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cl-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+/* 底栏左侧的次要信息：需要能自动截断（接口地址 / 执行间隔等可能很长） */
+.cl-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cl-meta-strong {
+  color: var(--el-text-color-regular);
+  font-weight: 600;
+}
+
+.cl-dot {
+  margin: 0 4px;
+}
+
+.cl-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ============================================================================
+   横向列表（连接器：平台 → 子产品 → 连接器；连接流：类型 → 连接流）
+   两个页面共用同一套类名，避免一处改了、另一处视觉走样。
+   ============================================================================ */
+
+.cl-view-switch {
+  margin-right: 4px;
+}
+
+.cl-list {
+  margin-top: 4px;
+  min-height: 200px;
+}
+
+/* 分组行（平台 / 子产品 / 类型）用浅底压一层，让层次一眼能看出来 */
+.cl-list :deep(.cl-list-row-group) {
+  background: var(--el-fill-color-lighter);
+}
+
+.cl-tree-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.cl-tree-sub {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+/* 用色点代替图标：省一次图标 import，也不受主题图标包影响 */
+.cl-tree-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.cl-tree-dot-platform {
+  background: var(--el-color-primary);
+}
+.cl-tree-dot-sub {
+  background: var(--el-color-primary-light-5);
+}
+
+.cl-tree-count {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--el-text-color-secondary);
+}
+
+.cl-tree-bridge {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cl-tree-bridge-text {
+  min-width: 0;
+}
+
+.cl-tree-desc {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-tree-url {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.cl-tree-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+/* 小号头像：列表行里不需要卡片那么大的色块 */
+.cl-avatar-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  font-size: 12px;
+  flex: none;
+}

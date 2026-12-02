@@ -1,0 +1,547 @@
+package com.anyvcentrallink.server.service;
+
+import com.anyvcentrallink.server.common.TimeUtil;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
+import com.anyvcentrallink.server.entity.DataDictionaryEntity;
+import com.anyvcentrallink.server.entity.SourceSchemaColumnEntity;
+import com.anyvcentrallink.server.entity.SourceSchemaRelationEntity;
+import com.anyvcentrallink.server.entity.SourceSchemaTableEntity;
+import com.anyvcentrallink.server.repository.DataDictionaryRepository;
+import com.anyvcentrallink.server.repository.SourceSchemaColumnRepository;
+import com.anyvcentrallink.server.repository.SourceSchemaRelationRepository;
+import com.anyvcentrallink.server.repository.SourceSchemaTableRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 源库库表元数据（ER 关系图）。
+ * <p>
+ * 只同步「结构」：表、字段、主键、外键关系，按库增量 upsert；
+ * 不写 data_source_tables，所以不会出现在数据源数据列表里。
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class SchemaMetadataService {
+
+    /** 通用字段后缀，不作为基础资料关联推断依据。 */
+    private static final Set<String> GENERIC_ENTITIES = Set.of("entry", "detail", "bill", "id", "base", "seq");
+
+    private final JdbcSupport jdbc;
+    private final SourceSchemaTableRepository tableRepository;
+    private final SourceSchemaColumnRepository columnRepository;
+    private final SourceSchemaRelationRepository relationRepository;
+    private final DataDictionaryRepository dictionaryRepository;
+
+    /** 全库结构增量同步：新增/变更 upsert，源库已删除的表/字段/关系同步删除。 */
+    public Map<String, Object> sync(String connectionId) {
+        DataConnectionEntity conn = jdbc.findConnection(connectionId);
+        String database = conn.getDatabase();
+        if (database == null || database.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "数据库连接未配置数据库名");
+        }
+        List<Map<String, String>> tables = new ArrayList<>();
+        List<Map<String, Object>> columns = new ArrayList<>();
+        List<Map<String, String>> relations = new ArrayList<>();
+        try (Connection c = jdbc.open(conn, database)) {
+            readTables(c, tables);
+            readColumns(c, columns);
+            readRelations(c, relations);
+            inferRelations(tables, columns, relations);
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "读取源库结构失败: " + e.getMessage());
+        }
+
+        String now = TimeUtil.now();
+        int added = 0;
+        int updated = 0;
+
+        Map<String, SourceSchemaTableEntity> existingTables = new LinkedHashMap<>();
+        for (SourceSchemaTableEntity item : tableRepository.findByDatabaseNameOrderBySchemaNameAscTableNameAsc(database)) {
+            existingTables.put(key(item.getSchemaName(), item.getTableName()), item);
+        }
+        Set<String> seenTables = new LinkedHashSet<>();
+        Map<String, Integer> columnCounts = new HashMap<>();
+        for (Map<String, Object> column : columns) {
+            String tableKey = key((String) column.get("schema"), (String) column.get("table"));
+            columnCounts.merge(tableKey, 1, Integer::sum);
+        }
+        List<SourceSchemaTableEntity> tableBatch = new ArrayList<>();
+        for (Map<String, String> item : tables) {
+            String schema = item.get("schema");
+            String table = item.get("table");
+            String tableKey = key(schema, table);
+            seenTables.add(tableKey);
+            SourceSchemaTableEntity entity = existingTables.get(tableKey);
+            Integer count = columnCounts.getOrDefault(tableKey, 0);
+            if (entity == null) {
+                entity = new SourceSchemaTableEntity();
+                entity.setId(hashId("st", database, schema, table));
+                entity.setDatabaseName(database);
+                entity.setSchemaName(schema);
+                entity.setTableName(table);
+                entity.setColumnCount(count);
+                entity.setUpdatedAt(now);
+                tableBatch.add(entity);
+                added++;
+            } else if (!count.equals(entity.getColumnCount())) {
+                entity.setColumnCount(count);
+                entity.setUpdatedAt(now);
+                tableBatch.add(entity);
+                updated++;
+            }
+        }
+        flush(tableRepository::saveAll, tableBatch);
+        for (Map.Entry<String, SourceSchemaTableEntity> entry : existingTables.entrySet()) {
+            if (!seenTables.contains(entry.getKey())) {
+                SourceSchemaTableEntity stale = entry.getValue();
+                columnRepository.deleteByDatabaseNameAndSchemaNameAndTableName(
+                        database, stale.getSchemaName(), stale.getTableName());
+                tableRepository.delete(stale);
+            }
+        }
+
+        Map<String, SourceSchemaColumnEntity> existingColumns = new LinkedHashMap<>();
+        for (SourceSchemaColumnEntity item
+                : columnRepository.findByDatabaseNameOrderBySchemaNameAscTableNameAscOrdinalAsc(database)) {
+            existingColumns.put(key(item.getSchemaName(), item.getTableName(), item.getColumnName()), item);
+        }
+        Set<String> seenColumns = new LinkedHashSet<>();
+        List<SourceSchemaColumnEntity> columnBatch = new ArrayList<>();
+        for (Map<String, Object> column : columns) {
+            String schema = String.valueOf(column.get("schema"));
+            String table = String.valueOf(column.get("table"));
+            String name = String.valueOf(column.get("name"));
+            String columnKey = key(schema, table, name);
+            seenColumns.add(columnKey);
+            String type = String.valueOf(column.get("type"));
+            boolean nullable = Boolean.TRUE.equals(column.get("nullable"));
+            boolean pk = Boolean.TRUE.equals(column.get("pk"));
+            int ordinal = column.get("ordinal") instanceof Number number ? number.intValue() : 0;
+            SourceSchemaColumnEntity entity = existingColumns.get(columnKey);
+            if (entity == null) {
+                entity = new SourceSchemaColumnEntity();
+                entity.setId(hashId("sc", database, schema, table, name));
+                entity.setDatabaseName(database);
+                entity.setSchemaName(schema);
+                entity.setTableName(table);
+                entity.setColumnName(name);
+                entity.setDataType(type);
+                entity.setNullable(nullable);
+                entity.setIsPk(pk);
+                entity.setOrdinal(ordinal);
+                entity.setUpdatedAt(now);
+                columnBatch.add(entity);
+                added++;
+            } else if (!type.equals(entity.getDataType())
+                    || !Boolean.valueOf(nullable).equals(entity.getNullable())
+                    || !Boolean.valueOf(pk).equals(entity.getIsPk())
+                    || !Integer.valueOf(ordinal).equals(entity.getOrdinal())) {
+                entity.setDataType(type);
+                entity.setNullable(nullable);
+                entity.setIsPk(pk);
+                entity.setOrdinal(ordinal);
+                entity.setUpdatedAt(now);
+                columnBatch.add(entity);
+                updated++;
+            }
+        }
+        flush(columnRepository::saveAll, columnBatch);
+        for (Map.Entry<String, SourceSchemaColumnEntity> entry : existingColumns.entrySet()) {
+            if (!seenColumns.contains(entry.getKey())) {
+                columnRepository.delete(entry.getValue());
+            }
+        }
+
+        Map<String, SourceSchemaRelationEntity> existingRelations = new LinkedHashMap<>();
+        for (SourceSchemaRelationEntity item : relationRepository.findByDatabaseName(database)) {
+            existingRelations.put(item.getId(), item);
+        }
+        Set<String> seenRelations = new LinkedHashSet<>();
+        List<SourceSchemaRelationEntity> relationBatch = new ArrayList<>();
+        for (Map<String, String> item : relations) {
+            String id = hashId("sr", database, item.get("name"), item.get("fromSchema"),
+                    item.get("fromTable"), item.get("fromColumn"), item.get("toTable"), item.get("toColumn"));
+            seenRelations.add(id);
+            if (existingRelations.containsKey(id)) {
+                continue;
+            }
+            SourceSchemaRelationEntity entity = new SourceSchemaRelationEntity();
+            entity.setId(id);
+            entity.setDatabaseName(database);
+            entity.setForeignKeyName(item.get("name"));
+            entity.setFromSchema(item.get("fromSchema"));
+            entity.setFromTable(item.get("fromTable"));
+            entity.setFromColumn(item.get("fromColumn"));
+            entity.setToSchema(item.get("toSchema"));
+            entity.setToTable(item.get("toTable"));
+            entity.setToColumn(item.get("toColumn"));
+            entity.setUpdatedAt(now);
+            relationBatch.add(entity);
+            added++;
+        }
+        flush(relationRepository::saveAll, relationBatch);
+        for (Map.Entry<String, SourceSchemaRelationEntity> entry : existingRelations.entrySet()) {
+            if (!seenRelations.contains(entry.getKey())) {
+                relationRepository.delete(entry.getValue());
+            }
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("database", database);
+        result.put("connectionName", conn.getName());
+        result.put("tables", tables.size());
+        result.put("columns", columns.size());
+        result.put("relations", relations.size());
+        result.put("added", added);
+        result.put("updated", updated);
+        result.put("syncedAt", now);
+        return result;
+    }
+
+    /** ER 图数据：默认只返回有外键关系的表，keyword 时返回命中表及其直接关联表。 */
+    public Map<String, Object> graph(String database, String keyword, int limit) {
+        List<SourceSchemaRelationEntity> allRelations = relationRepository.findByDatabaseName(database);
+        List<SourceSchemaTableEntity> allTables =
+                tableRepository.findByDatabaseNameOrderBySchemaNameAscTableNameAsc(database);
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+
+        Set<String> connected = new LinkedHashSet<>();
+        for (SourceSchemaRelationEntity relation : allRelations) {
+            connected.add(key(relation.getFromSchema(), relation.getFromTable()));
+            connected.add(key(relation.getToSchema(), relation.getToTable()));
+        }
+
+        Set<String> selected = new LinkedHashSet<>();
+        if (!kw.isEmpty()) {
+            for (SourceSchemaTableEntity table : allTables) {
+                if (table.getTableName() != null
+                        && table.getTableName().toLowerCase(Locale.ROOT).contains(kw)) {
+                    selected.add(key(table.getSchemaName(), table.getTableName()));
+                }
+            }
+            for (SourceSchemaRelationEntity relation : allRelations) {
+                String from = key(relation.getFromSchema(), relation.getFromTable());
+                String to = key(relation.getToSchema(), relation.getToTable());
+                if (selected.contains(from) || selected.contains(to)) {
+                    selected.add(from);
+                    selected.add(to);
+                }
+            }
+            if (selected.isEmpty()) {
+                selected.addAll(connected);
+            }
+        } else {
+            selected.addAll(connected);
+        }
+        if (selected.isEmpty()) {
+            for (SourceSchemaTableEntity table : allTables) {
+                selected.add(key(table.getSchemaName(), table.getTableName()));
+            }
+        }
+        List<String> ordered = new ArrayList<>(selected);
+        int max = Math.max(10, Math.min(limit, 200));
+        if (ordered.size() > max) {
+            ordered = new ArrayList<>(ordered.subList(0, max));
+        }
+        Set<String> keep = new LinkedHashSet<>(ordered);
+
+        Map<String, DataDictionaryEntity> dictionary = new LinkedHashMap<>();
+        for (DataDictionaryEntity item : dictionaryRepository.findByDatabaseName(database)) {
+            if (item.getTableName() != null && item.getFieldName() != null) {
+                dictionary.put(key(item.getTableName(), item.getFieldName()), item);
+            }
+        }
+
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        for (String item : ordered) {
+            String[] parts = item.split("\u0001", 2);
+            String schema = parts[0];
+            String table = parts[1];
+            List<Map<String, Object>> columns = new ArrayList<>();
+            for (SourceSchemaColumnEntity column
+                    : columnRepository.findByDatabaseNameAndSchemaNameAndTableNameOrderByOrdinalAsc(database, schema, table)) {
+                DataDictionaryEntity dict = dictionary.get(key(table, column.getColumnName()));
+                Map<String, Object> node = new LinkedHashMap<>();
+                node.put("name", column.getColumnName());
+                node.put("type", column.getDataType());
+                node.put("pk", Boolean.TRUE.equals(column.getIsPk()));
+                node.put("nullable", Boolean.TRUE.equals(column.getNullable()));
+                node.put("chineseName", dict == null ? "" : text(dict.getChineseName()));
+                columns.add(node);
+            }
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("schema", schema);
+            node.put("table", table);
+            node.put("key", key(schema, table));
+            node.put("columns", columns);
+            nodes.add(node);
+        }
+
+        List<Map<String, Object>> edges = new ArrayList<>();
+        for (SourceSchemaRelationEntity relation : allRelations) {
+            String from = key(relation.getFromSchema(), relation.getFromTable());
+            String to = key(relation.getToSchema(), relation.getToTable());
+            if (!keep.contains(from) || !keep.contains(to)) {
+                continue;
+            }
+            Map<String, Object> edge = new LinkedHashMap<>();
+            edge.put("name", relation.getForeignKeyName());
+            edge.put("from", from);
+            edge.put("fromColumn", relation.getFromColumn());
+            edge.put("to", to);
+            edge.put("toColumn", relation.getToColumn());
+            edges.add(edge);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("database", database);
+        result.put("nodes", nodes);
+        result.put("edges", edges);
+        result.put("truncated", ordered.size() < selected.size());
+        result.put("syncedAt", latestUpdatedAt(allTables, keep));
+        return result;
+    }
+
+    private String latestUpdatedAt(List<SourceSchemaTableEntity> tables, Set<String> keep) {
+        String latest = "";
+        for (SourceSchemaTableEntity table : tables) {
+            if (!keep.contains(key(table.getSchemaName(), table.getTableName())) || table.getUpdatedAt() == null) {
+                continue;
+            }
+            if (table.getUpdatedAt().compareTo(latest) > 0) {
+                latest = table.getUpdatedAt();
+            }
+        }
+        return latest;
+    }
+
+    /**
+     * 金蝶等 ERP 库没有物理外键，这里按命名约定推导关联关系：
+     * 1) 单据体表 X + ENTRY 与单据头表 X 通过 FID 关联；
+     * 2) 单据体上的 FxxxID 字段指向基础资料表 *_xxx（目标表存在同名字段时）。
+     */
+    private void inferRelations(List<Map<String, String>> tables, List<Map<String, Object>> columns,
+                                List<Map<String, String>> relations) {
+        Map<String, Map<String, String>> tableIndex = new LinkedHashMap<>();
+        Map<String, Set<String>> columnIndex = new HashMap<>();
+        Map<String, List<Map<String, String>>> suffixIndex = new HashMap<>();
+        for (Map<String, String> table : tables) {
+            String schema = table.get("schema");
+            String name = table.get("table");
+            tableIndex.put(key(schema, name).toLowerCase(Locale.ROOT), table);
+            int separator = name.lastIndexOf('_');
+            if (separator > 0 && separator < name.length() - 1) {
+                suffixIndex.computeIfAbsent(name.substring(separator).toLowerCase(Locale.ROOT),
+                        k -> new ArrayList<>()).add(table);
+            }
+        }
+        for (Map<String, Object> column : columns) {
+            String tableKey = key(String.valueOf(column.get("schema")), String.valueOf(column.get("table")))
+                    .toLowerCase(Locale.ROOT);
+            columnIndex.computeIfAbsent(tableKey, k -> new LinkedHashSet<>())
+                    .add(String.valueOf(column.get("name")).toLowerCase(Locale.ROOT));
+        }
+        int inferred = 0;
+        for (Map<String, String> table : tables) {
+            String schema = table.get("schema");
+            String name = table.get("table");
+            String upper = name.toUpperCase(Locale.ROOT);
+            if (!upper.endsWith("ENTRY")) {
+                continue;
+            }
+            String baseName = name.substring(0, name.length() - 5);
+            String baseKey = key(schema, baseName).toLowerCase(Locale.ROOT);
+            Map<String, String> base = tableIndex.get(baseKey);
+            if (base == null) {
+                continue;
+            }
+            Set<String> entryColumns = columnIndex.get(key(schema, name).toLowerCase(Locale.ROOT));
+            Set<String> baseColumns = columnIndex.get(baseKey);
+            if (entryColumns == null || baseColumns == null) {
+                continue;
+            }
+            if (entryColumns.contains("fid") && baseColumns.contains("fid")) {
+                relations.add(relation("INFER_ENTRY", table, "FID", base, "FID"));
+                inferred++;
+            }
+            if (inferred > 20000) {
+                return;
+            }
+            for (String column : entryColumns) {
+                if (column.length() < 5 || !column.startsWith("f") || !column.endsWith("id") || "fid".equals(column)) {
+                    continue;
+                }
+                String entity = column.substring(1, column.length() - 2);
+                if (entity.isEmpty() || GENERIC_ENTITIES.contains(entity)) {
+                    continue;
+                }
+                String suffix = "_" + entity;
+                List<Map<String, String>> matched = new ArrayList<>();
+                for (Map<String, String> candidate : suffixIndex.getOrDefault(suffix, List.of())) {
+                    if (!schema.equalsIgnoreCase(candidate.get("schema"))
+                            || candidate.get("table").equalsIgnoreCase(name)) {
+                        continue;
+                    }
+                    String candidateKey = key(candidate.get("schema"), candidate.get("table")).toLowerCase(Locale.ROOT);
+                    Set<String> candidateColumns = columnIndex.get(candidateKey);
+                    if (candidateColumns == null || !candidateColumns.contains(column)) {
+                        continue;
+                    }
+                    matched.add(candidate);
+                }
+                // 目标表必须唯一命中，避免 *_ENTRY 之类通用后缀把关系连错
+                if (matched.size() == 1) {
+                    relations.add(relation("INFER_REF", table, column, matched.get(0), column));
+                    inferred++;
+                }
+                if (inferred > 20000) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private Map<String, String> relation(String name, Map<String, String> from, String fromColumn,
+                                         Map<String, String> to, String toColumn) {
+        Map<String, String> item = new LinkedHashMap<>();
+        item.put("name", name);
+        item.put("fromSchema", from.get("schema"));
+        item.put("fromTable", from.get("table"));
+        item.put("fromColumn", fromColumn);
+        item.put("toSchema", to.get("schema"));
+        item.put("toTable", to.get("table"));
+        item.put("toColumn", toColumn);
+        return item;
+    }
+
+    private <T> void flush(java.util.function.Consumer<List<T>> saver, List<T> items) {
+        int batch = 300;
+        for (int start = 0; start < items.size(); start += batch) {
+            saver.accept(new ArrayList<>(items.subList(start, Math.min(start + batch, items.size()))));
+        }
+    }
+
+    private void readTables(Connection c, List<Map<String, String>> tables) throws Exception {
+        String sql = "SELECT s.name AS schema_name, t.name AS table_name FROM sys.tables t"
+                + " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                + " WHERE t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'"
+                + " ORDER BY s.name, t.name";
+        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Map<String, String> item = new LinkedHashMap<>();
+                item.put("schema", rs.getString("schema_name"));
+                item.put("table", rs.getString("table_name"));
+                tables.add(item);
+            }
+        }
+    }
+
+    private void readColumns(Connection c, List<Map<String, Object>> columns) throws Exception {
+        String sql = "SELECT s.name AS schema_name, t.name AS table_name, col.name AS column_name,"
+                + " ty.name AS type_name, col.max_length, col.is_nullable, col.column_id,"
+                + " CASE WHEN ix.column_id IS NULL THEN 0 ELSE 1 END AS is_pk"
+                + " FROM sys.columns col"
+                + " JOIN sys.tables t ON t.object_id = col.object_id"
+                + " JOIN sys.schemas s ON s.schema_id = t.schema_id"
+                + " JOIN sys.types ty ON ty.user_type_id = col.user_type_id"
+                + " LEFT JOIN (SELECT ic.object_id, ic.column_id FROM sys.indexes i"
+                + "   JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id"
+                + "   WHERE i.is_primary_key = 1) ix"
+                + "  ON ix.object_id = col.object_id AND ix.column_id = col.column_id"
+                + " WHERE t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'"
+                + " ORDER BY s.name, t.name, col.column_id";
+        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("schema", rs.getString("schema_name"));
+                item.put("table", rs.getString("table_name"));
+                item.put("name", rs.getString("column_name"));
+                item.put("type", typeName(rs.getString("type_name"), rs.getInt("max_length")));
+                item.put("nullable", rs.getBoolean("is_nullable"));
+                item.put("pk", rs.getInt("is_pk") == 1);
+                item.put("ordinal", rs.getInt("column_id"));
+                columns.add(item);
+            }
+        }
+    }
+
+    private void readRelations(Connection c, List<Map<String, String>> relations) throws Exception {
+        String sql = "SELECT fk.name AS fk_name,"
+                + " ps.name AS from_schema, pt.name AS from_table, pc.name AS from_column,"
+                + " rs.name AS to_schema, rt.name AS to_table, rc.name AS to_column"
+                + " FROM sys.foreign_keys fk"
+                + " JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id"
+                + " JOIN sys.tables pt ON pt.object_id = fkc.parent_object_id"
+                + " JOIN sys.schemas ps ON ps.schema_id = pt.schema_id"
+                + " JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id"
+                + " JOIN sys.tables rt ON rt.object_id = fkc.referenced_object_id"
+                + " JOIN sys.schemas rs ON rs.schema_id = rt.schema_id"
+                + " JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id"
+                + " ORDER BY fk.name, fkc.constraint_column_id";
+        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) {
+                Map<String, String> item = new LinkedHashMap<>();
+                item.put("name", rs.getString("fk_name"));
+                item.put("fromSchema", rs.getString("from_schema"));
+                item.put("fromTable", rs.getString("from_table"));
+                item.put("fromColumn", rs.getString("from_column"));
+                item.put("toSchema", rs.getString("to_schema"));
+                item.put("toTable", rs.getString("to_table"));
+                item.put("toColumn", rs.getString("to_column"));
+                relations.add(item);
+            }
+        }
+    }
+
+    private String typeName(String type, int maxLength) {
+        if (type == null) {
+            return "";
+        }
+        String lower = type.toLowerCase(Locale.ROOT);
+        if ((lower.contains("char") || lower.contains("binary")) && maxLength > 0) {
+            int length = maxLength == -1 ? 0 : maxLength;
+            return type + "(" + (length == 0 ? "max" : String.valueOf(length)) + ")";
+        }
+        return type;
+    }
+
+    private String key(String... parts) {
+        return String.join("\u0001", parts);
+    }
+
+    private String hashId(String prefix, String... parts) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("MD5");
+            byte[] bytes = digest.digest(String.join("|", parts).getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder(prefix);
+            for (byte b : bytes) {
+                builder.append(String.format("%02x", b));
+            }
+            return builder.toString();
+        } catch (Exception e) {
+            return prefix + Math.abs(String.join("|", parts).hashCode());
+        }
+    }
+
+    private String text(String value) {
+        return value == null ? "" : value.trim();
+    }
+}

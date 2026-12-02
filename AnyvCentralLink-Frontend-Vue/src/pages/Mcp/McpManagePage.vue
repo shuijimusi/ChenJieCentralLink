@@ -1,0 +1,1635 @@
+<template>
+  <PageShell title="MCP管理">
+    <template #actions>
+      <a-button @click="docOpen = true">
+        <template #icon><FileTextOutlined /></template>
+        技术文档
+      </a-button>
+      <a-button @click="refreshCurrent">
+        <template #icon><ReloadOutlined /></template>
+        刷新
+      </a-button>
+    </template>
+
+    <template v-if="view === 'tools'">
+      <div v-if="editing" style="display: flex; flex-direction: column; height: 100%; min-height: 0">
+        <div
+          style="display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0"
+        >
+          <a-button type="text" @click="closeEditor">
+            <template #icon><ArrowLeftOutlined /></template>
+            返回
+          </a-button>
+          <span style="font-size: 15px; font-weight: 600; color: rgba(26, 26, 26, 0.88)">
+            {{ isNew ? '新建 MCP 工具' : editing.name }}
+          </span>
+          <a-tag v-if="editing.systemTool" color="blue">系统工具</a-tag>
+          <a-tag v-else>自定义工具</a-tag>
+          <div style="flex: 1" />
+          <a-space>
+            <a-button v-if="!isNew" @click="openTest(editing)">
+              <template #icon><PlayCircleOutlined /></template>
+              测试
+            </a-button>
+            <a-button :loading="saving" @click="saveEditing()">
+              <template #icon><SaveOutlined /></template>
+              保存
+            </a-button>
+            <template v-if="!isNew">
+              <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">下线</a-button>
+              <a-button v-else type="primary" @click="publish(editing)">
+                <template #icon><CloudUploadOutlined /></template>
+                发布
+              </a-button>
+            </template>
+          </a-space>
+        </div>
+
+        <div style="flex: 1; min-height: 0; overflow: auto; padding-top: 16px">
+          <div style="display: flex; gap: 20px; align-items: flex-start">
+            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+                <div>
+                  <div class="lp-filterLabel">工具名称</div>
+                  <a-input
+                    :value="editing.name"
+                    @update:value="(value) => setField('name', String(value))"
+                  />
+                </div>
+                <div>
+                  <div class="lp-filterLabel">工具标识</div>
+                  <a-input
+                    :value="editing.toolName"
+                    :disabled="Boolean(editing.systemTool)"
+                    @update:value="(value) => setField('toolName', String(value))"
+                  />
+                </div>
+              </div>
+              <div>
+                <div class="lp-filterLabel">工具描述</div>
+                <a-textarea
+                  :rows="2"
+                  :value="editing.description"
+                  @update:value="(value) => setField('description', String(value))"
+                />
+              </div>
+              <div>
+                <div class="lp-filterLabel">入参定义（JSON Schema）</div>
+                <a-textarea
+                  :rows="5"
+                  :value="editing.inputSchema"
+                  spellcheck="false"
+                  style="font-family: Consolas, monospace; font-size: 13px"
+                  @update:value="(value) => setField('inputSchema', String(value))"
+                />
+              </div>
+              <div>
+                <div class="lp-filterLabel">出参说明</div>
+                <a-textarea
+                  :rows="2"
+                  :value="editing.outputDesc"
+                  @update:value="(value) => setField('outputDesc', String(value))"
+                />
+              </div>
+              <div v-if="!editing.systemTool">
+                <div class="lp-filterLabel">Python 脚本</div>
+                <a-textarea
+                  :value="editing.scriptContent || ''"
+                  spellcheck="false"
+                  style="font-family: Consolas, monospace; font-size: 13px; min-height: 240px"
+                  @update:value="(value) => setField('scriptContent', String(value))"
+                />
+              </div>
+              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px">
+                <div>
+                  <div class="lp-filterLabel">预览行数</div>
+                  <a-input-number
+                    style="width: 100%"
+                    :min="1"
+                    :value="editing.previewRows"
+                    @change="(value: any) => setField('previewRows', value || 20)"
+                  />
+                </div>
+                <div>
+                  <div class="lp-filterLabel">单元格字符上限</div>
+                  <a-input-number
+                    style="width: 100%"
+                    :min="10"
+                    :value="editing.cellMaxChars"
+                    @change="(value: any) => setField('cellMaxChars', value || 100)"
+                  />
+                </div>
+                <div>
+                  <div class="lp-filterLabel">超时（秒）</div>
+                  <a-input-number
+                    style="width: 100%"
+                    :min="1"
+                    :value="editing.timeoutSeconds"
+                    @change="(value: any) => setField('timeoutSeconds', value || 60)"
+                  />
+                </div>
+                <div>
+                  <div class="lp-filterLabel">会话时长（分钟）</div>
+                  <a-input-number
+                    style="width: 100%"
+                    :min="1"
+                    :value="editing.sessionTtlMinutes"
+                    @change="(value: any) => setField('sessionTtlMinutes', value || 60)"
+                  />
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px">
+                <a-switch
+                  :checked="Boolean(editing.selfEvolution)"
+                  @change="(checked: any) => setField('selfEvolution', Boolean(checked))"
+                />
+                <span style="font-size: 13px">开启调用自进化（沉淀高频查询）</span>
+              </div>
+            </div>
+
+            <div style="width: 360px; flex: 0 0 360px">
+              <div style="border: 1px solid #e5e6eb; border-radius: 8px; padding: 14px; background: #fafbfc">
+                <div
+                  style="display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: rgba(26, 26, 26, 0.85)"
+                >
+                  <ApiOutlined style="color: #0070f3" /> 调用示例
+                </div>
+                <div style="margin-top: 10px; font-size: 12px; color: rgba(26, 26, 26, 0.6)">GET 调用</div>
+                <div
+                  style="margin-top: 4px; padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 6px; word-break: break-all; font-family: Consolas, monospace; font-size: 12px; color: rgba(26, 26, 26, 0.75)"
+                >
+                  {{ endpointOf(editing.toolName || '{toolName}') }}
+                </div>
+                <a-button
+                  size="small"
+                  style="margin-top: 8px"
+                  @click="copy(endpointOf(editing.toolName || '{toolName}'))"
+                >
+                  <template #icon><CopyOutlined /></template>
+                  复制地址
+                </a-button>
+                <div style="margin-top: 16px; font-size: 12px; color: rgba(26, 26, 26, 0.6)">MCP 工具列表</div>
+                <div
+                  style="margin-top: 4px; padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 6px; word-break: break-all; font-family: Consolas, monospace; font-size: 12px; color: rgba(26, 26, 26, 0.75)"
+                >
+                  {{ mcpEndpoint }}
+                </div>
+                <a-button size="small" style="margin-top: 8px" @click="copy(mcpEndpoint)">
+                  <template #icon><CopyOutlined /></template>
+                  复制地址
+                </a-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="lp-resource">
+        <div class="lp-resourceLeft">
+          <div class="lp-leftBtns">
+            <a-button class="lp-btnFolder" @click="createFolderInline">
+              <template #icon><FolderTreeIcon /></template>
+              新建文件夹
+            </a-button>
+            <a-button type="primary" class="lp-btnDataset" @click="openCreate">
+              <PlusOutlined />
+              <span>新建工具</span>
+            </a-button>
+          </div>
+          <div class="lp-searchBox">
+            <SearchOutlined class="lp-searchIcon" />
+            <a-input
+              :value="keyword"
+              placeholder="搜索全部"
+              allow-clear
+              @update:value="onToolSearch"
+            />
+            <a-dropdown v-model:open="filterOpen" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+              <FilterOutlined :class="['lp-searchSuffix', sortMode !== 'default' || statusFilter !== 'all' ? 'is-active' : '']" />
+              <template #overlay>
+                <div class="lp-filterPanel">
+                  <div
+                    v-for="option in SORT_OPTIONS"
+                    :key="option.value"
+                    :class="['lp-filterOption', sortMode === option.value ? 'is-active' : '']"
+                    @click="((sortMode = option.value), (filterOpen = false))"
+                  >
+                    <span class="lp-filterDot" />{{ option.label }}
+                  </div>
+                  <div class="lp-filterDivider" />
+                  <div
+                    v-for="option in STATUS_OPTIONS"
+                    :key="option.value"
+                    :class="['lp-filterOption', statusFilter === option.value ? 'is-active' : '']"
+                    @click="setStatusFilter(option.value)"
+                  >
+                    <span class="lp-filterDot" />{{ option.label }}
+                  </div>
+                </div>
+              </template>
+            </a-dropdown>
+          </div>
+          <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', toolsSearchMode ? 'is-searching' : '']">
+            <a-tree
+              block-node
+              :tree-data="toolsTreeData"
+              :selected-keys="[selectedFolder]"
+              v-model:expanded-keys="expandedKeys"
+              @select="onToolTreeSelect"
+            >
+              <template #title="node">
+                <span :class="['lp-treeNode', node.type === 'tool' ? 'lp-treeNodeLeaf' : '']">
+                  <span class="lp-treeIconSlot">
+                    <HomeFilled v-if="node.type === 'root'" class="lp-homeIcon" :style="{ fontSize: '14px' }" />
+                    <ApiOutlined
+                      v-else-if="node.type === 'tool'"
+                      :style="{ fontSize: '14px', color: '#3b82f6' }"
+                    />
+                    <FolderFilled v-else :style="{ color: '#fab007', fontSize: '16px' }" />
+                  </span>
+                  <span class="lp-treeTextWrap">
+                    <a-input
+                      v-if="renamingPath === String(node.key)"
+                      ref="renameInput"
+                      v-model:value="renameText"
+                      class="lp-renameInput"
+                      size="small"
+                      :bordered="false"
+                      @click.stop
+                      @keydown.stop
+                      @press-enter="finishRename(String(node.key), true)"
+                      @blur="cancelRename"
+                      @focusout="cancelRename"
+                      @keydown.esc="finishRename(String(node.key), false)"
+                    />
+                    <template v-else>
+                      <span class="lp-treeNodeLabel" :title="String(node.title)">
+                        <template v-if="toolsSearchMode">
+                          <span
+                            v-for="(part, index) in highlightParts(String(node.title), keyword)"
+                            :key="index"
+                            :class="part.match ? 'lp-kw' : ''"
+                            >{{ part.text }}</span
+                          >
+                        </template>
+                        <template v-else>{{ node.title }}</template>
+                      </span>
+                      <span v-if="toolsSearchMode && node.subtitle" class="lp-treeNodeSub" :title="String(node.subtitle)">
+                        {{ node.subtitle }}
+                      </span>
+                    </template>
+                  </span>
+                  <template v-if="renamingPath !== String(node.key) && node.type !== 'root' && node.type !== 'tool'">
+                    <span class="lp-treeActions" @click.stop>
+                      <span
+                        class="lp-treeAction"
+                        title="新建子文件夹"
+                        @click="createFolderInline(node.type === 'root' ? '' : String(node.key))"
+                      >
+                        <PlusOutlined :style="{ fontSize: '11px' }" />
+                      </span>
+                      <a-dropdown :trigger="['click']" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                        <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
+                        <template #overlay>
+                          <a-menu @click="(info: any) => onFolderMenu(info, String(node.key))">
+                            <a-menu-item key="rename">
+                              <template #icon><EditOutlined :style="{ fontSize: '16px' }" /></template>
+                              重命名
+                            </a-menu-item>
+                            <a-menu-item key="delete" danger>
+                              <template #icon><DeleteOutlined :style="{ fontSize: '16px' }" /></template>
+                              删除
+                            </a-menu-item>
+                          </a-menu>
+                        </template>
+                      </a-dropdown>
+                    </span>
+                  </template>
+                </span>
+              </template>
+            </a-tree>
+          </div>
+        </div>
+
+        <div class="lp-resourceRight">
+          <div class="lp-crumb">
+            <span class="lp-link" @click="selectFolder('all')">全部工具</span>
+            <template v-if="selectedFolder !== 'all'">
+              <span v-for="(seg, index) in selectedFolder.split('/')" :key="selectedFolder.split('/').slice(0, index + 1).join('/')">
+                <span style="margin: 0 4px">/</span>
+                <span
+                  class="lp-link"
+                  @click="selectFolder(selectedFolder.split('/').slice(0, index + 1).join('/'))"
+                >
+                  {{ seg }}
+                </span>
+              </span>
+            </template>
+          </div>
+          <div class="lp-rightHeader">
+            <div class="lp-resTitleRow">
+              <span class="lp-resTitle">
+                <HomeFilled v-if="selectedFolder === 'all'" class="lp-homeIcon" />
+                <FolderFilled v-else class="lp-folderIcon" />
+                {{ selectedFolder === 'all' ? '全部工具' : leafName(selectedFolder) }}
+              </span>
+            </div>
+            <div v-if="selectedFolder !== 'all'" class="lp-rightHeaderRight">
+              <a-button @click="openFolderModal">
+                <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
+                新建文件夹
+              </a-button>
+              <a-button type="primary" @click="openCreate">
+                <template #icon><PlusOutlined /></template>
+                新建工具
+              </a-button>
+            </div>
+            <span class="lp-resMeta lp-resMetaBelow">
+              <span>文件夹 {{ folderPaths.length }} 个</span>
+              <span>工具 {{ currentToolCount }} 个</span>
+            </span>
+          </div>
+          <FilterBar>
+            <span class="lp-filterLabel">状态:</span>
+            <a-select
+              :value="statusFilter"
+              style="width: 150px"
+              :options="STATUS_OPTIONS"
+              @change="onStatusChange"
+            />
+            <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
+            <a-button type="text" style="padding-inline: 8px" @click="onToolReset">重置</a-button>
+            <button type="button" class="lp-iconBtn" @click="load">⟳ 刷新</button>
+            <div class="lp-spacer" />
+            <DensitySeg v-model:value="density" />
+          </FilterBar>
+          <div class="lp-tableWrap">
+            <a-table
+              class="lp-table"
+              row-key="id"
+              :size="tableSize"
+              :loading="loading"
+              :columns="columns"
+              :data-source="sortedRows"
+              :pagination="false"
+              :scroll="{ x: 1280, y: 'calc(100vh - 330px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无 MCP 工具" /></template>
+            </a-table>
+          </div>
+          <TableFooter
+            :page="page"
+            :page-size="pageSize"
+            :total="total"
+            @update:page="onPageChange"
+            @update:page-size="onPageSizeChange"
+          />
+        </div>
+      </div>
+    </template>
+
+    <div v-if="view === 'logs'" class="lp-resource">
+      <div class="lp-resourceLeft">
+        <div class="lp-searchBox">
+          <SearchOutlined class="lp-searchIcon" />
+          <a-input
+            :value="logKeyword"
+            placeholder="搜索全部"
+            allow-clear
+            @update:value="(value) => (logKeyword = String(value))"
+          />
+          <a-dropdown v-model:open="logFilterOpen" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <FilterOutlined :class="['lp-searchSuffix', logSortMode !== 'default' || logStatusFilter !== 'all' ? 'is-active' : '']" />
+            <template #overlay>
+              <div class="lp-filterPanel">
+                <div
+                  v-for="option in LOG_SORT_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', logSortMode === option.value ? 'is-active' : '']"
+                  @click="((logSortMode = option.value), (logFilterOpen = false))"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+                <div class="lp-filterDivider" />
+                <div
+                  v-for="option in LOG_STATUS_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', logStatusFilter === option.value ? 'is-active' : '']"
+                  @click="setLogStatusFilter(option.value)"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
+        </div>
+        <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', logsSearchMode ? 'is-searching' : '']">
+          <a-tree
+            block-node
+            :tree-data="logsTreeData"
+            :selected-keys="[logSelection.key]"
+            v-model:expanded-keys="logExpandedKeys"
+            @select="onLogTreeSelect"
+          >
+            <template #title="node">
+              <span :class="['lp-treeNode', node.type === 'tool' ? 'lp-treeNodeLeaf' : '']">
+                <span class="lp-treeIconSlot">
+                  <HomeFilled v-if="node.type === 'root'" class="lp-homeIcon" :style="{ fontSize: '14px' }" />
+                  <ApiOutlined
+                    v-else-if="node.type === 'tool'"
+                    :style="{ fontSize: '14px', color: '#3b82f6' }"
+                  />
+                  <FolderFilled v-else :style="{ color: '#fab007', fontSize: '16px' }" />
+                </span>
+                <span class="lp-treeTextWrap">
+                  <span class="lp-treeNodeLabel" :title="String(node.title)">
+                    <template v-if="logsSearchMode">
+                      <span
+                        v-for="(part, index) in highlightParts(String(node.title), logKeyword)"
+                        :key="index"
+                        :class="part.match ? 'lp-kw' : ''"
+                        >{{ part.text }}</span
+                      >
+                    </template>
+                    <template v-else>{{ node.title }}</template>
+                  </span>
+                  <span v-if="logsSearchMode && node.subtitle" class="lp-treeNodeSub" :title="String(node.subtitle)">
+                    {{ node.subtitle }}
+                  </span>
+                </span>
+              </span>
+            </template>
+          </a-tree>
+        </div>
+      </div>
+
+      <div class="lp-resourceRight">
+        <div class="lp-crumb">
+          <span class="lp-link" @click="selectAllLogs">全部调用</span>
+          <span v-if="logSelection.kind !== 'all' && logSelection.key !== 'all'">
+            <span style="margin: 0 4px">/</span>
+            <span class="lp-link">{{ leafName(logSelection.key) }}</span>
+          </span>
+        </div>
+        <div class="lp-rightHeader">
+          <div class="lp-resTitleRow">
+            <span class="lp-resTitle">
+              <HomeFilled class="lp-homeIcon" />
+              调用日志
+            </span>
+          </div>
+          <span class="lp-resMeta lp-resMetaBelow">
+            <span>日志 {{ filteredLogs.length }} 条</span>
+          </span>
+        </div>
+        <FilterBar>
+          <div class="lp-spacer" />
+          <button type="button" class="lp-iconBtn" @click="refreshLogs">⟳ 刷新</button>
+        </FilterBar>
+        <div class="lp-tableWrap">
+          <a-table
+            class="lp-table"
+            row-key="id"
+            size="middle"
+            :columns="logColumns"
+            :data-source="filteredLogs"
+            :pagination="false"
+            :scroll="{ x: 1200, y: 'calc(100vh - 360px)' }"
+          >
+            <template #emptyText>
+              <EmptyBlock :text="logSelection.kind === 'all' ? '暂无调用日志' : '该分类暂无调用日志'" />
+            </template>
+          </a-table>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="view === 'suggestions'" class="lp-resourceRight">
+      <div class="lp-crumb">自进化建议</div>
+      <div class="lp-rightHeader">
+        <div class="lp-resTitleRow">
+          <span class="lp-resTitle">自进化建议</span>
+          <span class="lp-resMeta">
+            <span>建议 {{ suggestions.length }} 条</span>
+          </span>
+        </div>
+      </div>
+      <div class="lp-tableWrap" style="padding-top: 12px">
+        <a-table
+          class="lp-table"
+          :row-key="(row: any) => `${row.skillName}-${row.database}-${row.table}`"
+          size="middle"
+          :data-source="suggestions"
+          :pagination="false"
+          :scroll="{ y: 'calc(100vh - 330px)' }"
+          :columns="suggestionColumns"
+        >
+          <template #emptyText><EmptyBlock text="暂无技能表沉淀，工具一命中后会自动记录" /></template>
+        </a-table>
+      </div>
+    </div>
+
+    <div v-if="view === 'settings'" class="lp-resourceRight">
+      <div class="lp-crumb">全局参数</div>
+      <div class="lp-rightHeader">
+        <div class="lp-resTitleRow">
+          <span class="lp-resTitle">全局参数</span>
+          <span class="lp-resMeta">
+            <span>参数 {{ settings.length }} 项</span>
+          </span>
+        </div>
+      </div>
+      <div class="lp-tableWrap" style="padding-top: 12px">
+        <a-table
+          class="lp-table"
+          row-key="key"
+          size="middle"
+          :data-source="settings"
+          :pagination="false"
+          :scroll="{ y: 'calc(100vh - 330px)' }"
+          :columns="settingColumns"
+        >
+          <template #emptyText><EmptyBlock text="暂无全局参数" /></template>
+        </a-table>
+      </div>
+    </div>
+
+    <a-modal
+      :title="testTarget ? `测试调用 · ${testTarget.name}` : '测试调用'"
+      :open="Boolean(testTarget)"
+      :width="720"
+      @cancel="testTarget = null"
+    >
+      <template #footer>
+        <a-space>
+          <a-button @click="testTarget = null">关闭</a-button>
+          <a-button type="primary" :loading="testing" @click="runTest">发起调用</a-button>
+        </a-space>
+      </template>
+      <div style="margin-top: 8px">
+        <div class="lp-filterLabel">入参 JSON</div>
+        <a-textarea
+          :rows="5"
+          :value="testParams"
+          spellcheck="false"
+          style="font-family: Consolas, monospace; font-size: 13px"
+          @update:value="(value) => (testParams = String(value))"
+        />
+      </div>
+      <div style="margin-top: 12px">
+        <div class="lp-filterLabel">返回结果</div>
+        <a-textarea
+          :rows="10"
+          read-only
+          :value="testResult"
+          placeholder="点击「发起调用」查看返回"
+          style="font-family: Consolas, monospace; font-size: 13px; background: #fafafa"
+        />
+      </div>
+    </a-modal>
+
+    <TechDocDrawer :open="docOpen" doc-id="mcp-tool" @close="docOpen = false" />
+  </PageShell>
+</template>
+
+<script setup lang="ts">
+import { computed, h, nextTick, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { Input, Modal, Tag, message } from 'ant-design-vue';
+import {
+  ApiOutlined,
+  ArrowLeftOutlined,
+  CloudUploadOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  FilterOutlined,
+  FolderFilled,
+  HomeFilled,
+  MoreOutlined,
+  PlayCircleOutlined,
+  PlusOutlined,
+  ReloadOutlined,
+  SaveOutlined,
+  SearchOutlined,
+} from '@ant-design/icons-vue';
+import PageShell from '../../components/live/PageShell.vue';
+import FilterBar from '../../components/live/FilterBar.vue';
+import DensitySeg from '../../components/live/DensitySeg.vue';
+import TableFooter from '../../components/live/TableFooter.vue';
+import EmptyBlock from '../../components/live/EmptyBlock.vue';
+import FolderTreeIcon from '../../components/FolderTreeIcon.vue';
+import TechDocDrawer from '../../components/TechDocDrawer.vue';
+import {
+  mcpApi,
+  mcpFolderApi,
+  mcpKeyApi,
+  type FolderItem,
+  type McpCallLog,
+  type McpSuggestion,
+  type McpTool,
+  type SystemSetting,
+} from '../../api';
+
+const STATUS_META: Record<string, { text: string; color: string }> = {
+  draft: { text: '草稿', color: 'default' },
+  published: { text: '已发布', color: 'success' },
+  offline: { text: '已下线', color: 'warning' },
+};
+
+const SETTING_LABELS: Record<string, string> = {
+  'mcp.preview_rows': '默认返回预览行数',
+  'mcp.cell_max_chars': '单元格最大字符数',
+  'mcp.script_dir': '脚本目录',
+  'mcp.cleanup_minutes': '定时清理间隔（分钟）',
+  'mcp.session_ttl_minutes': '会话有效时长（分钟）',
+  'mcp.timeout_seconds': '工具执行超时（秒）',
+  'mcp.self_evolution_enabled': '自进化开关',
+};
+
+const DEFAULT_SCRIPT = `# -*- coding: utf-8 -*-
+"""MCP 工具脚本示例：入参通过 argv[1] 传入 JSON。"""
+import json
+import sys
+
+params = json.loads(sys.argv[1]) if len(sys.argv) > 1 else {}
+session_id = params.get("sessionId", "")
+
+print(json.dumps({"ok": True, "sessionId": session_id}, ensure_ascii=False))
+`;
+
+const STATUS_OPTIONS = [
+  { label: '全部', value: 'all' },
+  { label: '已发布', value: 'published' },
+  { label: '已下线', value: 'offline' },
+  { label: '草稿', value: 'draft' },
+];
+
+/** 左栏筛选漏斗：排序方式（与企业数据一致） */
+const SORT_OPTIONS = [
+  { label: '默认', value: 'default' },
+  { label: '按创建时间排序', value: 'created' },
+  { label: '按编辑时间排序', value: 'updated' },
+  { label: '按名称排序', value: 'name' },
+];
+
+/** 调用日志排序：日志仅存在调用时间（createdAt）字段，按真实语义给出标签 */
+const LOG_SORT_OPTIONS = [
+  { label: '默认', value: 'default' },
+  { label: '按调用时间排序', value: 'created' },
+  { label: '按名称排序', value: 'name' },
+];
+
+/** 调用日志状态：取表格中真实使用的 success / error */
+const LOG_STATUS_OPTIONS = [
+  { label: '全部', value: 'all' },
+  { label: '成功', value: 'success' },
+  { label: '失败', value: 'error' },
+];
+
+const emptyTool = (): McpTool => ({
+  id: '',
+  name: '',
+  toolName: '',
+  description: '',
+  inputSchema: '[{"name":"sessionId","type":"string","required":true,"description":"会话 id"}]',
+  outputDesc: '',
+  scriptContent: DEFAULT_SCRIPT,
+  toolType: 'python',
+  status: 'draft',
+  systemTool: false,
+  permanent: false,
+  version: 'v1.0.0',
+  previewRows: 20,
+  cellMaxChars: 100,
+  timeoutSeconds: 60,
+  sessionTtlMinutes: 60,
+  selfEvolution: true,
+  owner: 'admin',
+  createdAt: '',
+  updatedAt: '',
+});
+
+interface FolderTreeNode {
+  path: string;
+  name: string;
+  children: FolderTreeNode[];
+}
+
+/** 把 "a/b/c" 形式的目录展开成树 */
+function buildFolderTree(paths: string[]): FolderTreeNode[] {
+  const sorted = [...paths].sort((a, b) => a.split('/').length - b.split('/').length);
+  const nodes = new Map<string, FolderTreeNode>();
+  const roots: FolderTreeNode[] = [];
+  sorted.forEach((path) => {
+    const parts = path.split('/').filter(Boolean);
+    parts.forEach((part, index) => {
+      const current = parts.slice(0, index + 1).join('/');
+      if (nodes.has(current)) return;
+      const node: FolderTreeNode = { path: current, name: part, children: [] };
+      nodes.set(current, node);
+      const parentPath = parts.slice(0, index).join('/');
+      const parent = parentPath ? nodes.get(parentPath) : undefined;
+      if (parent) parent.children.push(node);
+      else roots.push(node);
+    });
+  });
+  return roots;
+}
+
+const parentPathOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+const leafName = (path: string) => path.split('/').pop() || path;
+
+type LogSelection =
+  | { key: string; kind: 'all' }
+  | { key: string; kind: 'folder'; path: string }
+  | { key: string; kind: 'tool'; toolName: string };
+
+/** 页签由左侧系统菜单驱动（工具管理 / 调用日志 / 自进化建议 / 全局参数） */
+const route = useRoute();
+const view = computed(() => {
+  const path = route.path;
+  if (path.endsWith('/logs')) return 'logs';
+  if (path.endsWith('/suggestions')) return 'suggestions';
+  if (path.endsWith('/settings')) return 'settings';
+  return 'tools';
+});
+
+const rows = ref<McpTool[]>([]);
+const total = ref(0);
+const loading = ref(false);
+const keyword = ref('');
+const statusFilter = ref('all');
+const sortMode = ref('default');
+const filterOpen = ref(false);
+const page = ref(1);
+const pageSize = ref(20);
+const density = ref('standard');
+const docOpen = ref(false);
+
+const folderItems = ref<FolderItem[]>([]);
+const allTools = ref<McpTool[]>([]);
+const selectedFolder = ref('all');
+const expandedKeys = ref<(string | number)[]>(['all']);
+const renamingPath = ref<string | null>(null);
+const renameText = ref('');
+const renameDone = ref(false);
+const renameInput = ref<any>(null);
+
+const editing = ref<McpTool | null>(null);
+const isNew = ref(false);
+const saving = ref(false);
+
+const testTarget = ref<McpTool | null>(null);
+const testParams = ref('{\n  "sessionId": "demo-session"\n}');
+const testResult = ref('');
+const testing = ref(false);
+
+const logs = ref<McpCallLog[]>([]);
+const logKeyword = ref('');
+const logSortMode = ref('default');
+const logFilterOpen = ref(false);
+const logStatusFilter = ref('all');
+const logSelection = ref<LogSelection>({ key: 'all', kind: 'all' });
+const logExpandedKeys = ref<(string | number)[]>(['all']);
+const suggestions = ref<McpSuggestion[]>([]);
+const settings = ref<SystemSetting[]>([]);
+const settingDraft = ref<Record<string, string>>({});
+
+const tableSize = computed(() =>
+  density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
+);
+const mcpEndpoint = `${window.location.origin}/mcp`;
+
+/** 工具发生任何变化后 MCP ApiKey 会被刷新，直接弹窗告知新 Key。 */
+const notifyMcpApiKey = async (action: string) => {
+  try {
+    const data = await mcpKeyApi.get();
+    Modal.success({
+      title: `${action}，MCP ApiKey 已刷新`,
+      width: 520,
+      content: () =>
+        h('div', { style: 'line-height: 24px; margin-top: 8px' }, [
+          h('div', '连接 MCP 服务时必须在请求头携带：'),
+          h(
+            'div',
+            {
+              style:
+                'margin: 10px 0; padding: 8px 10px; background: #f5f7fa; border-radius: 6px; font-family: monospace; word-break: break-all',
+            },
+            `ApiKey: ${data.apiKey}`,
+          ),
+          h(
+            'div',
+            { style: 'color: rgba(26,26,26,.6)' },
+            '任一工具新增、修改、发布或下线都会刷新该 Key，请同步更新智能体侧配置。',
+          ),
+        ]),
+      okText: '我已保存',
+    });
+  } catch {
+    // Key 拉取失败不阻塞工具操作
+  }
+};
+
+/** 目录树与统计所需的全量数据（仅数据变更时拉取，翻页/筛选不再重复拉） */
+const fetchTree = async () => {
+  const [folderResult, allResult] = await Promise.all([
+    mcpFolderApi.list(),
+    mcpApi.list({ page: 1, pageSize: 500 }),
+  ]);
+  folderItems.value = folderResult;
+  allTools.value = allResult.list;
+};
+
+/** 右侧工具列表数据（翻页、关键词、状态、目录变化时拉取） */
+const fetchList = () =>
+  mcpApi.list({
+    page: page.value,
+    pageSize: pageSize.value,
+    keyword: keyword.value || undefined,
+    status: statusFilter.value === 'all' ? undefined : statusFilter.value,
+    folder: selectedFolder.value === 'all' ? undefined : selectedFolder.value,
+  });
+
+const applyListResult = (listResult: { list: McpTool[]; total: number }) => {
+  rows.value = listResult.list;
+  total.value = listResult.total;
+};
+
+const load = async () => {
+  loading.value = true;
+  try {
+    const [, listResult] = await Promise.all([fetchTree(), fetchList()]);
+    applyListResult(listResult);
+  } catch (error) {
+    message.error(`MCP 工具加载失败：${(error as Error).message}`);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const loadList = async () => {
+  loading.value = true;
+  try {
+    applyListResult(await fetchList());
+  } catch (error) {
+    message.error(`MCP 工具加载失败：${(error as Error).message}`);
+  } finally {
+    loading.value = false;
+  }
+};
+
+const loadFolderData = async () => {
+  try {
+    await fetchTree();
+  } catch (error) {
+    message.error(`目录加载失败：${(error as Error).message}`);
+  }
+};
+
+const loadLogs = async () => {
+  try {
+    logs.value = await mcpApi.logs();
+  } catch (error) {
+    message.error(`调用日志加载失败：${(error as Error).message}`);
+  }
+};
+
+const loadSuggestions = async () => {
+  try {
+    suggestions.value = await mcpApi.suggestions();
+  } catch (error) {
+    message.error(`自进化建议加载失败：${(error as Error).message}`);
+  }
+};
+
+const loadSettings = async () => {
+  try {
+    const list = await mcpApi.settings();
+    settings.value = list;
+    settingDraft.value = Object.fromEntries(list.map((item) => [item.key, item.value]));
+  } catch (error) {
+    message.error(`全局参数加载失败：${(error as Error).message}`);
+  }
+};
+
+const refreshCurrent = () => {
+  if (view.value === 'tools') load();
+  if (view.value === 'logs') {
+    loadFolderData();
+    loadLogs();
+  }
+  if (view.value === 'suggestions') loadSuggestions();
+  if (view.value === 'settings') loadSettings();
+};
+
+const refreshLogs = () => {
+  loadFolderData();
+  loadLogs();
+};
+
+watch(
+  view,
+  (value) => {
+    if (value === 'tools') load();
+    if (value === 'logs') refreshLogs();
+    if (value === 'suggestions') loadSuggestions();
+    if (value === 'settings') loadSettings();
+  },
+  { immediate: true },
+);
+
+watch([page, pageSize, statusFilter, selectedFolder], () => {
+  if (view.value === 'tools') loadList();
+});
+
+/** 关键词防抖，避免每次按键都触发多接口请求与整棵树重算 */
+let keywordTimer: number | undefined;
+watch(keyword, () => {
+  window.clearTimeout(keywordTimer);
+  keywordTimer = window.setTimeout(() => {
+    if (page.value !== 1) page.value = 1;
+    else void loadList();
+  }, 300);
+});
+
+/** 文件夹路径 = 文件夹接口路径 ∪ 工具所在路径 */
+const folderPaths = computed(() => {
+  const paths = new Set<string>();
+  const addPath = (path: string) => {
+    const parts = path.split('/').filter(Boolean);
+    parts.forEach((_, index) => paths.add(parts.slice(0, index + 1).join('/')));
+  };
+  folderItems.value.forEach((item) => addPath(item.path));
+  allTools.value.forEach((tool) => addPath(tool.folder || ''));
+  return Array.from(paths);
+});
+
+const folderTree = computed(() => buildFolderTree(folderPaths.value));
+
+const folderCounts = computed(() => {
+  const map: Record<string, number> = {};
+  folderPaths.value.forEach((path) => {
+    map[path] = allTools.value.filter(
+      (tool) => tool.folder === path || (tool.folder || '').startsWith(`${path}/`),
+    ).length;
+  });
+  return map;
+});
+
+const currentToolCount = computed(() =>
+  selectedFolder.value === 'all' ? allTools.value.length : folderCounts.value[selectedFolder.value] ?? 0,
+);
+
+const byText = (a?: string, b?: string) => String(a ?? '').localeCompare(String(b ?? ''));
+
+/** 左栏筛选漏斗的排序作用到工具列表 */
+const sortedRows = computed(() => {
+  if (sortMode.value === 'created') return [...rows.value].sort((a, b) => byText(b.createdAt, a.createdAt));
+  if (sortMode.value === 'updated') return [...rows.value].sort((a, b) => byText(b.updatedAt, a.updatedAt));
+  if (sortMode.value === 'name') return [...rows.value].sort((a, b) => byText(a.name, b.name));
+  return rows.value;
+});
+
+const toolsSearchMode = computed(() => keyword.value.trim().length > 0);
+const logsSearchMode = computed(() => logKeyword.value.trim().length > 0);
+
+/** 搜索结果里把命中的关键词高亮 */
+const highlightParts = (text: string, rawKeyword: string) => {
+  const kw = rawKeyword.trim();
+  if (!kw) return [{ text, match: false }];
+  const parts: { text: string; match: boolean }[] = [];
+  let rest = text;
+  let index = rest.indexOf(kw);
+  while (index >= 0) {
+    if (index > 0) parts.push({ text: rest.slice(0, index), match: false });
+    parts.push({ text: kw, match: true });
+    rest = rest.slice(index + kw.length);
+    index = rest.indexOf(kw);
+  }
+  if (rest) parts.push({ text: rest, match: false });
+  return parts;
+};
+
+const selectFolder = (path: string) => {
+  selectedFolder.value = path;
+  page.value = 1;
+  if (path === 'all') {
+    expandedKeys.value = ['all'];
+    return;
+  }
+  const keys: string[] = [path];
+  let cursor = path;
+  while (cursor.includes('/')) {
+    cursor = parentPathOf(cursor);
+    keys.push(cursor);
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', ...keys]));
+};
+
+/** 点击即建：在当前选中目录下新建文件夹，随后内联重命名（对齐企业数据页） */
+const createFolderInline = async (parent?: string) => {
+  const parentPath = parent !== undefined ? parent : selectedFolder.value === 'all' ? '' : selectedFolder.value;
+  const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
+  const path = parentPath ? `${parentPath}/新建文件夹_${suffix}` : `新建文件夹_${suffix}`;
+  try {
+    await mcpFolderApi.add(path);
+  } catch (error) {
+    message.error(`新建文件夹失败：${(error as Error).message}`);
+    return;
+  }
+  const ancestors: string[] = ['all'];
+  let cursor = path;
+  while (cursor.includes('/')) {
+    cursor = parentPathOf(cursor);
+    ancestors.push(cursor);
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...ancestors, path]));
+  selectFolder(path);
+  await load();
+  await nextTick();
+  startRename(path);
+};
+
+const startRename = (path: string) => {
+  renameDone.value = false;
+  renameText.value = leafName(path);
+  renamingPath.value = path;
+  document.removeEventListener('mousedown', onRenameOutside, true);
+  window.setTimeout(() => document.addEventListener('mousedown', onRenameOutside, true), 0);
+  nextTick(() => focusRenameInput());
+};
+
+/** 点击重命名输入框以外的任何地方：立即退出编辑态（不依赖组件 blur） */
+const onRenameOutside = (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest?.('input.lp-renameInput')) return;
+  cancelRename();
+};
+
+const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
+
+/** 树节点里的重命名输入框：等节点渲染出来后真正聚焦并全选默认名 */
+const focusRenameInput = (attempt = 0) => {
+  if (!renamingPath.value) return;
+  const raw: any = renameInput.value;
+  const inst = Array.isArray(raw) ? raw[0] : raw;
+  const input: HTMLInputElement | null =
+    inst instanceof HTMLInputElement
+      ? inst
+      : inst?.$el instanceof HTMLInputElement
+        ? inst.$el
+        : document.querySelector<HTMLInputElement>('input.lp-renameInput');
+  if (input) {
+    input.focus();
+    input.select();
+    return;
+  }
+  if (attempt < 15) window.setTimeout(() => focusRenameInput(attempt + 1), 60);
+};
+
+const finishRename = (path: string, commit: boolean) => {
+  if (renameDone.value) return;
+  renameDone.value = true;
+  if (commit) commitRename(path, renameText.value);
+  else renamingPath.value = null;
+};
+
+/** 点击别处或按 Esc：立即取消编辑态，不保留输入框 */
+const cancelRename = () => {
+  if (!renamingPath.value) return;
+  renameDone.value = true;
+  renamingPath.value = null;
+  unbindRenameOutside();
+};
+
+const commitRename = async (path: string, rawName: string) => {
+  const name = rawName.trim();
+  renamingPath.value = null;
+  unbindRenameOutside();
+  if (!name || name === leafName(path)) return;
+  try {
+    await mcpFolderApi.rename(path, name);
+  } catch (error) {
+    message.error(`重命名失败：${(error as Error).message}`);
+    return;
+  }
+  const newPath = parentPathOf(path) ? `${parentPathOf(path)}/${name}` : name;
+  if (selectedFolder.value === path || selectedFolder.value.startsWith(`${path}/`)) {
+    selectedFolder.value = newPath;
+  }
+  await load();
+  message.success('文件夹已重命名');
+};
+
+const onFolderMenu = (info: any, path: string) => {
+  info?.domEvent?.stopPropagation?.();
+  if (info?.key === 'rename') startRename(path);
+  if (info?.key === 'delete') removeFolder(path);
+};
+
+const removeFolder = (path: string) => {
+  Modal.confirm({
+    title: '删除文件夹',
+    content: `确定删除文件夹「${leafName(path)}」及其中的子文件夹、工具吗？`,
+    okText: '删除',
+    okButtonProps: { danger: true },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await mcpFolderApi.remove(path);
+      } catch (error) {
+        message.error(`删除失败：${(error as Error).message}`);
+        return;
+      }
+      if (selectedFolder.value === path || selectedFolder.value.startsWith(`${path}/`)) {
+        selectFolder(parentPathOf(path) || 'all');
+      }
+      await load();
+      message.success('已删除');
+    },
+  });
+};
+
+const openCreate = () => {
+  editing.value = { ...emptyTool(), folder: selectedFolder.value === 'all' ? '' : selectedFolder.value };
+  isNew.value = true;
+};
+
+const openEdit = (record: McpTool) => {
+  editing.value = { ...record };
+  isNew.value = false;
+};
+
+const closeEditor = () => {
+  editing.value = null;
+  isNew.value = false;
+};
+
+const setField = (key: keyof McpTool, value: any) => {
+  if (editing.value) editing.value = { ...editing.value, [key]: value };
+};
+
+const saveEditing = async (): Promise<McpTool | null> => {
+  if (!editing.value) return null;
+  if (!editing.value.name.trim() || !editing.value.toolName.trim()) {
+    message.warning('请填写工具名称和工具标识');
+    return null;
+  }
+  saving.value = true;
+  try {
+    let saved: McpTool;
+    if (isNew.value) {
+      saved = await mcpApi.create({
+        name: editing.value.name,
+        toolName: editing.value.toolName,
+        folder: editing.value.folder || undefined,
+        description: editing.value.description,
+        inputSchema: editing.value.inputSchema,
+        outputDesc: editing.value.outputDesc,
+        scriptContent: editing.value.scriptContent,
+        toolType: 'python',
+        previewRows: editing.value.previewRows,
+        cellMaxChars: editing.value.cellMaxChars,
+        timeoutSeconds: editing.value.timeoutSeconds,
+        sessionTtlMinutes: editing.value.sessionTtlMinutes,
+        selfEvolution: editing.value.selfEvolution,
+      });
+      isNew.value = false;
+      message.success('工具已创建');
+      await notifyMcpApiKey('工具已创建');
+    } else {
+      saved = await mcpApi.update(editing.value.id, {
+        name: editing.value.name,
+        toolName: editing.value.systemTool ? undefined : editing.value.toolName,
+        folder: editing.value.folder || undefined,
+        description: editing.value.description,
+        inputSchema: editing.value.inputSchema,
+        outputDesc: editing.value.outputDesc,
+        scriptContent: editing.value.systemTool ? undefined : editing.value.scriptContent,
+        previewRows: editing.value.previewRows,
+        cellMaxChars: editing.value.cellMaxChars,
+        timeoutSeconds: editing.value.timeoutSeconds,
+        sessionTtlMinutes: editing.value.sessionTtlMinutes,
+        selfEvolution: editing.value.selfEvolution,
+      });
+      message.success('已保存');
+      await notifyMcpApiKey('工具已更新');
+    }
+    editing.value = saved;
+    await load();
+    return saved;
+  } catch (error) {
+    message.error(`保存失败：${(error as Error).message}`);
+    return null;
+  } finally {
+    saving.value = false;
+  }
+};
+
+const publish = async (record: McpTool) => {
+  try {
+    await mcpApi.publish(record.id);
+    message.success('已发布为 MCP 工具');
+    await load();
+    await notifyMcpApiKey('工具已发布');
+    if (editing.value && editing.value.id === record.id) {
+      editing.value = { ...editing.value, status: 'published' };
+    }
+  } catch (error) {
+    message.error((error as Error).message);
+  }
+};
+
+const unpublish = async (record: McpTool) => {
+  try {
+    await mcpApi.unpublish(record.id);
+    message.success('已下线');
+    await load();
+    await notifyMcpApiKey('工具已下线');
+    if (editing.value && editing.value.id === record.id) {
+      editing.value = { ...editing.value, status: 'offline' };
+    }
+  } catch (error) {
+    message.error((error as Error).message);
+  }
+};
+
+const remove = (record: McpTool) => {
+  Modal.confirm({
+    title: '删除 MCP 工具',
+    content: `确定删除「${record.name}」吗？`,
+    okText: '删除',
+    okButtonProps: { danger: true },
+    cancelText: '取消',
+    onOk: async () => {
+      try {
+        await mcpApi.remove(record.id);
+        message.success('已删除');
+        await load();
+        await notifyMcpApiKey('工具已删除');
+      } catch (error) {
+        message.error((error as Error).message);
+      }
+    },
+  });
+};
+
+const openTest = (record: McpTool) => {
+  testTarget.value = record;
+  testResult.value = '';
+};
+
+const runTest = async () => {
+  if (!testTarget.value) return;
+  let params: Record<string, unknown> = {};
+  try {
+    params = testParams.value.trim() ? JSON.parse(testParams.value) : {};
+  } catch {
+    message.error('入参必须是合法 JSON');
+    return;
+  }
+  testing.value = true;
+  try {
+    const result = await mcpApi.test(testTarget.value.id, params);
+    testResult.value = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+  } catch (error) {
+    testResult.value = `调用失败：${(error as Error).message}`;
+  } finally {
+    testing.value = false;
+  }
+};
+
+const copy = async (text?: string) => {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success('已复制');
+  } catch {
+    message.info(text);
+  }
+};
+
+const endpointOf = (toolName: string) => `${window.location.origin}/mcp?UserName={UserName}&Name={Name}`;
+
+const onToolSearch = (value: any) => {
+  keyword.value = String(value);
+};
+
+/** 左栏筛选漏斗切换状态（与右侧状态下拉共用同一状态） */
+const setStatusFilter = (value: string) => {
+  statusFilter.value = value;
+  page.value = 1;
+  filterOpen.value = false;
+};
+
+const setLogStatusFilter = (value: string) => {
+  logStatusFilter.value = value;
+  logFilterOpen.value = false;
+};
+
+const onStatusChange = (value: any) => {
+  setStatusFilter(String(value));
+};
+
+const onToolReset = () => {
+  keyword.value = '';
+  statusFilter.value = 'all';
+  page.value = 1;
+};
+
+const onPageChange = (value: number) => {
+  page.value = value;
+};
+
+const onPageSizeChange = (value: number) => {
+  pageSize.value = value;
+  page.value = 1;
+};
+
+const columns = [
+  {
+    title: '工具名称',
+    dataIndex: 'name',
+    width: 240,
+    customRender: ({ text, record }: any) =>
+      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+        h('span', { class: 'lp-tableName', onClick: () => openEdit(record) }, text),
+        h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.toolName),
+      ]),
+  },
+  {
+    title: '类型',
+    dataIndex: 'toolType',
+    width: 120,
+    customRender: ({ text, record }: any) =>
+      record.systemTool || text === 'system'
+        ? h(Tag, { color: 'blue' }, () => '系统工具')
+        : h(Tag, () => '自定义'),
+  },
+  {
+    title: '状态',
+    dataIndex: 'status',
+    width: 120,
+    customRender: ({ text, record }: any) =>
+      record.permanent
+        ? h(Tag, { color: 'success' }, () => '永久发布')
+        : h(Tag, { color: STATUS_META[text]?.color }, () => STATUS_META[text]?.text || text),
+  },
+  { title: '版本', dataIndex: 'version', width: 100 },
+  { title: '描述', dataIndex: 'description', ellipsis: true },
+  { title: '更新时间', dataIndex: 'updatedAt', width: 175 },
+  {
+    title: '操作',
+    key: 'action',
+    width: 220,
+    fixed: 'right',
+    customRender: ({ record }: any) =>
+      h('span', [
+        h('span', { class: 'lp-link', onClick: () => openEdit(record) }, '编辑'),
+        h('span', { class: 'lp-opDivider' }),
+        h('span', { class: 'lp-link', onClick: () => openTest(record) }, '测试'),
+        h('span', { class: 'lp-opDivider' }),
+        record.permanent
+          ? h('span', { style: 'color: rgba(26,26,26,.3)' }, '永久发布')
+          : record.status === 'published'
+            ? h('span', { class: 'lp-link', onClick: () => unpublish(record) }, '下线')
+            : h('span', { class: 'lp-link', onClick: () => publish(record) }, '发布'),
+        ...(!record.systemTool
+          ? [h('span', { class: 'lp-opDivider' }), h('span', { class: 'lp-link-danger', onClick: () => remove(record) }, '删除')]
+          : []),
+      ]),
+  },
+];
+
+const logColumns = [
+  { title: '工具', dataIndex: 'toolName', width: 180 },
+  {
+    title: '状态',
+    dataIndex: 'status',
+    width: 110,
+    customRender: ({ text }: any) => h(Tag, { color: text === 'success' ? 'success' : 'error' }, () => text),
+  },
+  { title: '调用用户', dataIndex: 'userName', width: 140 },
+  { title: '耗时(ms)', dataIndex: 'costMs', width: 110, align: 'right' },
+  { title: '入参', dataIndex: 'paramsJson', ellipsis: true },
+  { title: '返回信息', dataIndex: 'message', ellipsis: true },
+  { title: '调用时间', dataIndex: 'createdAt', width: 175 },
+];
+
+const suggestionColumns = [
+  { title: '技能名', dataIndex: 'skillName', width: 200 },
+  { title: '数据库', dataIndex: 'database', width: 160 },
+  { title: '数据表', dataIndex: 'table', width: 180 },
+  {
+    title: '来源',
+    dataIndex: 'source',
+    width: 110,
+    customRender: ({ text }: any) =>
+      text === 'correction' ? '修正' : text === 'keyword' ? '关键词' : '技能命中',
+  },
+  { title: '命中次数', dataIndex: 'hitCount', width: 110, align: 'right' },
+  { title: '修正原因', dataIndex: 'reason', ellipsis: true },
+  { title: '最近更新', dataIndex: 'updatedAt', width: 180 },
+];
+
+const settingColumns = [
+  {
+    title: '参数',
+    dataIndex: 'key',
+    width: 280,
+    customRender: ({ text }: any) =>
+      h('span', [
+        h('div', { style: 'color: rgba(26,26,26,.88)' }, SETTING_LABELS[text] || text),
+        h('div', { style: 'font-size: 12px; color: rgba(26,26,26,.45); font-family: Consolas, monospace' }, text),
+      ]),
+  },
+  { title: '说明', dataIndex: 'description', ellipsis: true },
+  {
+    title: '值',
+    dataIndex: 'value',
+    width: 360,
+    customRender: ({ text, record }: any) =>
+      h(Input, {
+        value: settingDraft.value[record.key] ?? text,
+        'onUpdate:value': (value: string) => {
+          settingDraft.value = { ...settingDraft.value, [record.key]: String(value) };
+        },
+      }),
+  },
+  {
+    title: '操作',
+    key: 'action',
+    width: 110,
+    customRender: ({ record }: any) =>
+      h(
+        'span',
+        {
+          class: 'lp-link',
+          onClick: async () => {
+            try {
+              await mcpApi.saveSetting(record.key, settingDraft.value[record.key] ?? record.value);
+              message.success('已保存');
+              await loadSettings();
+            } catch (error) {
+              message.error((error as Error).message);
+            }
+          },
+        },
+        '保存',
+      ),
+  },
+];
+
+const toolsTreeData = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  const matches = (name: string) => !kw || name.toLowerCase().includes(kw);
+  const toolNodes = (folder: string) =>
+    allTools.value
+      .filter((tool) => (tool.folder || '') === folder && matches(tool.name))
+      .map((tool) => ({
+        key: `tool:${tool.id}`,
+        title: tool.name,
+        isLeaf: true,
+        type: 'tool',
+        toolId: tool.id,
+        subtitle: tool.folder ? `全部工具/${tool.folder}` : '全部工具',
+      }));
+  const convert = (nodes: FolderTreeNode[]): any[] =>
+    nodes
+      .map((node) => ({ node, merged: [...convert(node.children), ...toolNodes(node.path)] }))
+      .filter(({ node, merged }) => matches(node.name) || merged.length > 0)
+      .map(({ node, merged }) => ({
+        key: node.path,
+        title: node.name,
+        type: 'folder',
+        subtitle: ['全部工具', parentPathOf(node.path)].filter(Boolean).join('/'),
+        children: merged.length ? merged : undefined,
+      }));
+  const children = [...convert(folderTree.value), ...toolNodes('')];
+  return [{ key: 'all', title: '全部工具', type: 'root', children: children.length ? children : undefined }];
+});
+
+/** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
+watch(toolsTreeData, () => {
+  if (!renamingPath.value) return;
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('input.lp-renameInput');
+    if (input && document.activeElement !== input) {
+      input.focus();
+      input.select();
+    }
+  });
+});
+
+onUnmounted(() => unbindRenameOutside());
+
+const logsTreeData = computed(() => {
+  const kw = logKeyword.value.trim().toLowerCase();
+  const toolMatches = (tool: McpTool) =>
+    !kw || tool.name.toLowerCase().includes(kw) || tool.toolName.toLowerCase().includes(kw);
+  const convert = (nodes: FolderTreeNode[]): any[] => {
+    const result: any[] = [];
+    nodes.forEach((node) => {
+      const leafTools = allTools.value
+        .filter((tool) => (tool.folder || '') === node.path && toolMatches(tool))
+        .map((tool) => ({
+          key: `tool:${tool.id}`,
+          title: tool.name,
+          isLeaf: true,
+          type: 'tool',
+          toolName: tool.toolName,
+          subtitle: tool.folder ? `全部工具/${tool.folder}` : '全部工具',
+        }));
+      const childFolders = convert(node.children);
+      const nameMatch = !kw || node.name.toLowerCase().includes(kw);
+      if (!nameMatch && childFolders.length === 0 && leafTools.length === 0) return;
+      const merged = [...childFolders, ...leafTools];
+      result.push({
+        key: node.path,
+        title: node.name,
+        type: 'folder',
+        subtitle: ['全部工具', parentPathOf(node.path)].filter(Boolean).join('/'),
+        children: merged.length ? merged : undefined,
+      });
+    });
+    return result;
+  };
+  const looseTools = allTools.value
+    .filter((tool) => !tool.folder && toolMatches(tool))
+    .map((tool) => ({
+      key: `tool:${tool.id}`,
+      title: tool.name,
+      isLeaf: true,
+      type: 'tool',
+      toolName: tool.toolName,
+      subtitle: '全部工具',
+    }));
+  const children = [...convert(folderTree.value), ...looseTools];
+  return [{ key: 'all', title: '全部调用', type: 'root', children: children.length ? children : undefined }];
+});
+
+const onToolTreeSelect = (_keys: (string | number)[], info: any) => {
+  const node = info?.node?.dataRef ?? info?.node ?? {};
+  if (node.type === 'tool' && node.toolId) {
+    const tool = allTools.value.find((item) => item.id === node.toolId);
+    if (tool) openEdit(tool);
+    return;
+  }
+  const key = String(node.key ?? '');
+  if (key) selectFolder(key);
+};
+
+const onLogTreeSelect = (_keys: (string | number)[], info: any) => {
+  const node = info?.node?.dataRef ?? info?.node ?? {};
+  const key = String(node.key ?? '');
+  if (node.type === 'tool' && node.toolName) {
+    logSelection.value = { key, kind: 'tool', toolName: node.toolName };
+    return;
+  }
+  if (key === 'all') {
+    logSelection.value = { key: 'all', kind: 'all' };
+    logExpandedKeys.value = ['all'];
+    return;
+  }
+  logSelection.value = { key, kind: 'folder', path: key };
+  const keys: string[] = [];
+  let cursor = key;
+  while (cursor.includes('/')) {
+    cursor = parentPathOf(cursor);
+    keys.push(cursor);
+  }
+  logExpandedKeys.value = Array.from(new Set([...logExpandedKeys.value, 'all', key, ...keys]));
+};
+
+const selectAllLogs = () => {
+  logSelection.value = { key: 'all', kind: 'all' };
+  logExpandedKeys.value = ['all'];
+};
+
+const filteredLogs = computed(() => {
+  const selection = logSelection.value;
+  const names =
+    selection.kind === 'all'
+      ? null
+      : selection.kind === 'tool'
+        ? new Set([selection.toolName])
+        : new Set(
+            allTools.value
+              .filter(
+                (tool) => tool.folder === selection.path || (tool.folder || '').startsWith(`${selection.path}/`),
+              )
+              .map((tool) => tool.toolName),
+          );
+  const result = logs.value.filter(
+    (log) =>
+      (!names || names.has(log.toolName)) &&
+      (logStatusFilter.value === 'all' || log.status === logStatusFilter.value),
+  );
+  if (logSortMode.value === 'created') return [...result].sort((a, b) => byText(b.createdAt, a.createdAt));
+  if (logSortMode.value === 'name') return [...result].sort((a, b) => byText(a.toolName, b.toolName));
+  return result;
+});
+</script>
