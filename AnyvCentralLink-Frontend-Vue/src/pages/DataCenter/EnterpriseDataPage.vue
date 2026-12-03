@@ -4,11 +4,12 @@
     <header class="lp-editorHeader">
       <div class="lp-editorTitleWrap">
         <span class="lp-editorTitle">{{ editorTitle }}</span>
-        <span v-if="view.type === 'sql'" class="lp-editorTag">待保存</span>
+        <span class="lp-editorTag">{{ editing ? '已保存' : '待保存' }}</span>
+        <span class="lp-editorHistory" title="历史记录"><HistoryOutlined /></span>
       </div>
       <div class="lp-editorActions">
-        <a-button @click="closeEditor">取消</a-button>
-        <a-button type="primary" :loading="saving" @click="save">确定</a-button>
+        <a-button @click="closeEditor">关闭</a-button>
+        <a-button type="primary" :loading="saving" @click="save">保存</a-button>
       </div>
     </header>
 
@@ -52,7 +53,7 @@
       <section class="lp-editorMain lp-sqlMain">
         <div class="lp-previewPanel">
           <div class="lp-previewHeader">
-            <span>数据预览（真实查询结果）</span>
+            <span>数据预览</span>
             <span class="lp-previewEye" title="执行SQL" @click="runSql"><EyeOutlined /></span>
           </div>
           <div class="lp-previewBody">
@@ -77,12 +78,15 @@
           <div class="lp-sqlHeader">
             <span>SQL语句</span>
             <div class="lp-sqlButtons">
-              <span class="lp-sqlIconBtn"><span style="font-size: 13px">⛶</span></span>
+              <span class="lp-sqlIconBtn" title="SQL 设置"><SettingOutlined style="font-size: 13px" /></span>
               <a-button type="primary" :loading="running" @click="runSql">执行SQL</a-button>
-              <span class="lp-sqlIconBtn"><PlusOutlined style="font-size: 12px" /></span>
+              <span class="lp-sqlIconBtn lp-sqlReload" title="重新执行" @click="runSql">
+                <RobotOutlined style="font-size: 14px" />
+              </span>
             </div>
           </div>
           <div class="lp-sqlEditor">
+            <span class="lp-sqlDrag" title="拖动调整高度">⠿</span>
             <div class="lp-sqlLineNo">1</div>
             <textarea v-model="sqlText" class="lp-sqlTextarea" spellcheck="false" />
           </div>
@@ -92,50 +96,50 @@
 
     <div v-if="view.type === 'excel'" class="lp-editorBody">
       <aside class="lp-editorLeft lp-excelLeft">
-        <div class="lp-excelLeftTop">
-          <span>已选择{{ excel || editing?.storagePath ? 1 : 0 }}张表</span>
-          <a-upload accept=".xlsx,.xls,.csv" :show-upload-list="false" :before-upload="beforeExcelUpload">
-            <a-button type="primary" size="small" :loading="uploading">
-              <template #icon><CloudUploadOutlined /></template>
-              上传数据
-            </a-button>
-          </a-upload>
-        </div>
         <label class="lp-formLabel"><span class="lp-required">*</span>数据表名</label>
         <a-input v-model:value="name" placeholder="默认与文件名一致" />
+
+        <label class="lp-formLabel"><span class="lp-required">*</span>来源文件</label>
+        <a-upload accept=".xlsx,.xls,.csv" :show-upload-list="false" :before-upload="beforeExcelUpload">
+          <a-button type="primary" style="width: 100%">
+            <template #icon><CloudUploadOutlined /></template>
+            {{ excel || editing?.storagePath ? '重新上传数据' : '上传数据' }}
+          </a-button>
+        </a-upload>
         <div class="lp-excelFileList">
           <div v-if="excel || editing?.storagePath" class="lp-excelFileItem">
             <FileExcelOutlined style="color: #52c41a" />
             <span :title="excel?.storagePath || editing?.name">{{ excel?.storagePath || editing?.name }}</span>
           </div>
           <div v-else class="lp-excelEmpty">
-            <CloudUploadOutlined style="font-size: 32px; color: rgba(26, 26, 26, 0.2)" />
-            <span>请上传Excel文件（xlsx / xls / csv）</span>
+            <CloudUploadOutlined style="font-size: 28px; color: rgba(26, 26, 26, 0.2)" />
+            <span>支持 xlsx / xls / csv</span>
           </div>
         </div>
       </aside>
 
       <section class="lp-editorMain lp-excelMain">
-        <div v-if="preview && preview.columns.length > 0" class="lp-excelSheetTable">
-          <div class="lp-excelSheetTabs">
-            <span class="lp-excelSheetTab active">Sheet1</span>
+        <div class="lp-previewPanel lp-excelPreviewPanel">
+          <div class="lp-previewHeader">
+            <span>数据预览</span>
+            <span v-if="preview" class="lp-previewMeta">共 {{ preview.total ?? 0 }} 行</span>
           </div>
-          <a-table
-            class="lp-table"
-            size="small"
-            :row-key="(_record, index) => String(index)"
-            :loading="running || uploading"
-            :columns="editorPreviewColumns"
-            :data-source="preview?.rows ?? []"
-            :pagination="false"
-            :scroll="{ x: 'max-content', y: 150 }"
-          >
-            <template #emptyText><EmptyBlock text="暂无数据" /></template>
-          </a-table>
-        </div>
-        <div v-else class="lp-excelEmptyRight">
-          <div class="lp-excelEmptyArt"><CloudUploadOutlined /></div>
-          <span>请上传Excel文件后预览真实数据</span>
+          <div class="lp-previewBody">
+            <EmptyBlock v-if="previewError" :text="`读取失败：${previewError}`" />
+            <a-table
+              v-else
+              class="lp-table"
+              size="small"
+              :row-key="(_record, index) => String(index)"
+              :loading="running || uploading"
+              :columns="editorPreviewColumns"
+              :data-source="preview?.rows ?? []"
+              :pagination="false"
+              :scroll="{ x: 'max-content', y: 'calc(100% - 20px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无数据，请上传 Excel 文件后预览" /></template>
+            </a-table>
+          </div>
         </div>
       </section>
     </div>
@@ -177,8 +181,35 @@
           </a-dropdown>
         </div>
         <div class="lp-searchBox">
-          <SearchOutlined class="lp-searchIcon" />
-          <a-input :value="treeKeyword" placeholder="搜索全部" allow-clear @update:value="(v) => (treeKeyword = String(v))" />
+          <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <span class="lp-searchLead">
+              <SearchOutlined class="lp-searchIcon" />
+              <DownOutlined class="lp-searchCaret" />
+            </span>
+            <template #overlay>
+              <div class="lp-filterPanel">
+                <div
+                  :class="['lp-filterOption', searchScope === 'all' ? 'is-active' : '']"
+                  @click="setSearchScope('all')"
+                >
+                  <span class="lp-filterDot" />搜索全部
+                </div>
+                <div
+                  :class="['lp-filterOption', searchScope === 'current' ? 'is-active' : '']"
+                  @click="setSearchScope('current')"
+                >
+                  <span class="lp-filterDot" />搜索当前目录
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
+          <a-input
+            class="lp-searchInput"
+            :value="treeKeyword"
+            :placeholder="searchScope === 'current' ? '搜索当前目录' : '搜索全部'"
+            allow-clear
+            @update:value="(v) => (treeKeyword = String(v))"
+          />
           <a-dropdown v-model:open="filterOpen" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
             <FilterOutlined :class="['lp-searchSuffix', sortMode !== 'default' || typeFilter !== 'all' ? 'is-active' : '']" />
             <template #overlay>
@@ -231,8 +262,7 @@
                     :bordered="false"
                     @click.stop
                     @press-enter="commitRename(String(node.key))"
-                    @blur="cancelRename"
-                    @focusout="cancelRename"
+                    @blur="commitRename(String(node.key))"
                     @keydown="onRenameKeydown"
                   />
                   <template v-else>
@@ -402,26 +432,33 @@
               <span>数据表 {{ meta.tables }} 个</span>
             </span>
             <div v-if="!isRoot" class="lp-rightHeaderRight">
-              <a-button @click="createFolder(selectedFolder)">
-                <template #icon><FolderFilled style="color: #fab007" /></template>
-                新建文件夹
-              </a-button>
-              <a-dropdown trigger="click">
-                <a-button type="primary">新建数据集</a-button>
-                <template #overlay>
-                  <a-menu @click="(info) => openCreate(String(info.key))">
-                    <a-menu-item v-for="item in DATASET_TYPES" :key="item.value">
-                      <template #icon>
-                        <DatasetTypeIcon
-                          :color="DATASET_MENU_META[item.value].color"
-                          :label="DATASET_MENU_META[item.value].label"
-                        />
-                      </template>
-                      {{ item.label }}
-                    </a-menu-item>
-                  </a-menu>
-                </template>
-              </a-dropdown>
+              <!-- spec112：与左栏「新建文件夹 / 新建数据集」保持同样的样式与事件 -->
+              <div class="lp-leftBtns lp-rightBtns">
+                <a-button class="lp-btnFolder" @click="createFolder(selectedFolder)">
+                  <template #icon><FolderFilled style="color: #fab007" /></template>
+                  新建文件夹
+                </a-button>
+                <a-dropdown trigger="click">
+                  <a-button type="primary" class="lp-btnDataset">
+                    <DatasetCubeIcon />
+                    <span>新建数据集</span>
+                    <DownOutlined style="margin-left: auto; font-size: 10px" />
+                  </a-button>
+                  <template #overlay>
+                    <a-menu @click="(info) => openCreate(String(info.key))">
+                      <a-menu-item v-for="item in DATASET_TYPES" :key="item.value">
+                        <template #icon>
+                          <DatasetTypeIcon
+                            :color="DATASET_MENU_META[item.value].color"
+                            :label="DATASET_MENU_META[item.value].label"
+                          />
+                        </template>
+                        {{ item.label }}
+                      </a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+              </div>
             </div>
           </div>
 
@@ -439,11 +476,14 @@
               <a-select v-model:value="typeFilter" style="width: 150px" :options="typeOptions" @change="page = 1" />
               <span class="lp-filterLabel">创建用户:</span>
               <a-select v-model:value="creatorFilter" style="width: 150px" :options="creatorOptions" @change="page = 1" />
-              <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
-              <a-button type="text" style="padding-inline: 8px" @click="resetFilters">重置</a-button>
-              <button type="button" class="lp-iconBtn" @click="reload">⟳ 刷新</button>
-              <div class="lp-spacer" />
-              <DensitySeg v-model:value="density" />
+              <!-- spec112：从「查询」开始整体靠右（整组包在右对齐容器里，窄屏也不会拆散） -->
+              <div class="lp-filterActions">
+                <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
+                <a-button type="text" style="padding-inline: 8px" @click="resetFilters">重置</a-button>
+                <button type="button" class="lp-iconBtn" @click="reload">⟳ 刷新</button>
+                <DensitySeg v-model:value="density" />
+                <ColumnSetting v-model="columnVisible" :options="COLUMN_OPTIONS" />
+              </div>
             </FilterBar>
 
             <div v-if="selectedRowKeys.length > 0" class="lp-batchBar">
@@ -452,16 +492,16 @@
               <a-button size="small" @click="selectedRowKeys = []">取消</a-button>
             </div>
 
-            <div class="lp-tableWrap">
+            <div ref="tableWrapRef" class="lp-tableWrap">
               <a-table
                 class="lp-table"
                 row-key="id"
                 :size="size"
-                :columns="columns"
+                :columns="visibleColumns"
                 :data-source="pageRows"
                 :pagination="false"
                 :loading="loading"
-                :scroll="{ x: 1082, y: 'calc(100vh - 322px)' }"
+                :scroll="{ x: tableScrollX, y: tableBodyHeight }"
                 :row-selection="rowSelection"
               >
                 <template #emptyText><EmptyBlock text="暂无数据" /></template>
@@ -596,13 +636,18 @@ import {
   FolderFilled,
   FolderOpenOutlined,
   HomeFilled,
+  HistoryOutlined,
   MoreOutlined,
   PlusOutlined,
+  ReloadOutlined,
+  RobotOutlined,
   SearchOutlined,
+  SettingOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
+import ColumnSetting, { type ColumnSettingOption } from '../../components/live/ColumnSetting.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
 import {
@@ -622,7 +667,7 @@ const DATASET_TYPES = [
 ];
 
 const TYPE_OPTIONS = [
-  { label: '数据库表', value: '数据库表' },
+  // spec112：企业数据页不承载「数据库表」（那类统一在「数据源数据」接入），类型筛选里不出现该选项
   { label: 'SQL数据表', value: 'SQL数据表' },
   { label: 'EXCEL数据表', value: 'EXCEL数据表' },
 ];
@@ -801,6 +846,47 @@ const moveTarget = ref<string | null>(null);
 const moveTo = ref('');
 const moveKeyword = ref('');
 
+/* ---------------- 表格高度测量（分页条固定在底部、滚动条加粗） ---------------- */
+
+/** 表格容器：用于测量可视高度，让表格 body 高度自适应，滚动条落在分页条正上方 */
+const tableWrapRef = ref<HTMLElement | null>(null);
+const tableBodyHeight = ref(360);
+
+/** 横向滚动条预留高度（滚动条加粗后约 14px） */
+const TABLE_SCROLLBAR = 16;
+
+const measureTableHeight = () => {
+  const wrap = tableWrapRef.value;
+  if (!wrap) return;
+  const header = wrap.querySelector<HTMLElement>('.ant-table-header');
+  const headerHeight = header ? header.offsetHeight : 40;
+  const available = wrap.clientHeight - headerHeight - TABLE_SCROLLBAR;
+  tableBodyHeight.value = Math.max(120, available);
+};
+
+let tableResizeObserver: ResizeObserver | null = null;
+
+/** 表格容器出现/消失（根目录 ↔ 子目录 ↔ 编辑页）时重新绑定观察 */
+watch(tableWrapRef, (el) => {
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = null;
+  if (el && typeof ResizeObserver !== 'undefined') {
+    tableResizeObserver = new ResizeObserver(() => measureTableHeight());
+    tableResizeObserver.observe(el);
+    nextTick(() => measureTableHeight());
+  } else {
+    tableBodyHeight.value = 360;
+  }
+});
+
+onUnmounted(() => {
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = null;
+});
+
+/** 密度切换会改变表头高度，需要重新测量 */
+watch(density, () => nextTick(() => measureTableHeight()));
+
 /* ------------------------------ 列表数据 ------------------------------ */
 
 /** 目录树与统计所需的全量数据（仅数据变更时拉取，翻页/筛选不再重复拉） */
@@ -951,6 +1037,22 @@ const setTypeFilter = (value: string) => {
   filterOpen.value = false;
 };
 
+/* spec112：左栏搜索框放大镜旁的下拉 —— 搜索范围（全部 / 当前目录） */
+const searchScope = ref<'all' | 'current'>('all');
+
+const setSearchScope = (scope: 'all' | 'current') => {
+  searchScope.value = scope;
+  treeKeyword.value = '';
+};
+
+/** 限定搜索范围时，目录树只保留选中目录这一支 */
+const treeScopeRoot = computed(() =>
+  searchScope.value === 'current' && !isRoot.value ? selectedFolder.value : '',
+);
+
+const inTreeScope = (path: string) =>
+  !treeScopeRoot.value || path === treeScopeRoot.value || path.startsWith(`${treeScopeRoot.value}/`);
+
 /* ------------------------------ 目录操作 ------------------------------ */
 
 const startRename = (path: string) => {
@@ -962,11 +1064,14 @@ const startRename = (path: string) => {
   nextTick(() => focusRenameInput());
 };
 
-/** 点击重命名输入框以外的任何地方：立即退出编辑态（不依赖组件 blur） */
+/**
+ * spec112：点击重命名输入框以外的任何地方 —— 失焦即提交重命名
+ * （原来是直接取消，现在与输入框失焦行为一致：提交）。
+ */
 const onRenameOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.('input.lp-renameInput')) return;
-  cancelRename();
+  if (renamingPath.value) void commitRename(renamingPath.value);
 };
 
 const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
@@ -1135,6 +1240,43 @@ const deleteTable = (record: DataTableItem) => {
   });
 };
 
+/**
+ * spec112：操作列「重命名」。
+ * 先把该行当作被选中行（触发选择事件），再进入重命名编辑态。
+ */
+const startTableRename = (record: DataTableItem) => {
+  const keys = selectedRowKeys.value.includes(record.id)
+    ? [...selectedRowKeys.value]
+    : [...selectedRowKeys.value, record.id];
+  selectedRowKeys.value = keys;
+  // 与手动勾选走同一个选择事件
+  rowSelection.value.onChange?.(keys);
+  renamingTableId.value = record.id;
+  tableRenameValue.value = record.name;
+  nextTick(() => {
+    const input = document.querySelector<HTMLInputElement>('input.lp-renameTableInput');
+    input?.focus();
+    input?.select();
+  });
+};
+
+/** spec112：失焦 / 回车即提交重命名（Esc 取消）。 */
+const commitTableRename = async (record: DataTableItem) => {
+  const id = renamingTableId.value;
+  if (!id) return;
+  renamingTableId.value = null;
+  const name = tableRenameValue.value.trim();
+  if (!name || name === record.name) return;
+  try {
+    await tableApi.update(id, { name });
+  } catch (error) {
+    message.error(`重命名失败：${(error as Error).message}`);
+    return;
+  }
+  reload();
+  message.success('已重命名');
+};
+
 const batchDelete = () => {
   Modal.confirm({
     title: '批量删除',
@@ -1182,6 +1324,7 @@ const treeData = computed<any[]>(() => {
   const convert = (nodes: FolderTreeNode[]): any[] =>
     nodes
       .filter((node) => {
+        if (!inTreeScope(node.path)) return false;
         const childFolders = node.children.filter((c) => matches(c.name));
         const childTables = (tablesByFolder.value.get(node.path) ?? []).filter((t) => matches(t.name));
         return matches(node.name) || childFolders.length > 0 || childTables.length > 0;
@@ -1245,6 +1388,8 @@ const onTreeMenu = (info: any, node: any) => {
   } else if (info.key === 'delete' && table) {
     deleteTable(table);
   } else if (info.key === 'rename') {
+    // spec112：先选中该节点（触发选择事件），再触发重命名
+    selectFolder(key);
     startRename(key);
   } else if (info.key === 'move') {
     moveTarget.value = key;
@@ -1282,26 +1427,73 @@ const moveFolderOptions = computed(() => {
 
 /* ------------------------------ 表格列 ------------------------------ */
 
-const columns: any[] = [
+/** spec112：列设置面板里的列（与表格列 key 一致）；「名称」是固定列，不可隐藏。 */
+const COLUMN_OPTIONS: ColumnSettingOption[] = [
+  { key: 'name', label: '名称', fixed: true },
+  { key: 'dataType', label: '类型' },
+  { key: 'location', label: '位置' },
+  { key: 'updateMode', label: '数据更新方式' },
+  { key: 'creatorLabel', label: '创建用户' },
+  { key: 'createdAt', label: '创建时间' },
+];
+
+const columnVisible = ref<Record<string, boolean>>({
+  name: true,
+  dataType: true,
+  location: true,
+  updateMode: true,
+  creatorLabel: true,
+  createdAt: true,
+});
+
+/** spec112：数据表行内重命名（操作列「重命名」进入，失焦即提交）。 */
+const renamingTableId = ref<string | null>(null);
+const tableRenameValue = ref('');
+
+const ALL_COLUMNS: any[] = [
   {
+    key: 'name',
     title: '名称',
     dataIndex: 'name',
     width: 224,
     sorter: (a, b) => String(a.name).localeCompare(String(b.name)),
-    customRender: ({ text: value, record }: any) =>
-      h(
+    customRender: ({ text: value, record }: any) => {
+      const item = record as DataTableItem;
+      if (renamingTableId.value === item.id) {
+        return h('input', {
+          class: 'lp-renameTableInput',
+          value: tableRenameValue.value,
+          onClick: (e: any) => e.stopPropagation(),
+          onInput: (e: any) => (tableRenameValue.value = e.target.value),
+          onKeydown: (e: any) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void commitTableRename(item);
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              renamingTableId.value = null;
+            }
+          },
+          onBlur: () => void commitTableRename(item),
+        });
+      }
+      return h(
         'span',
-        { class: 'lp-tableName lp-namePrimary', title: value, onClick: () => openPreview(record as DataTableItem) },
+        { class: 'lp-tableName lp-namePrimary', title: value, onClick: () => openPreview(item) },
         value,
-      ),
+      );
+    },
   },
   {
+    key: 'dataType',
     title: '类型',
     dataIndex: 'dataType',
     width: 130,
     sorter: (a, b) => String(a.dataType || '').localeCompare(String(b.dataType || '')),
   },
   {
+    key: 'location',
     title: '位置',
     dataIndex: 'location',
     width: 220,
@@ -1316,20 +1508,32 @@ const columns: any[] = [
         value,
       ),
   },
-  { title: '数据更新方式', dataIndex: 'updateMode', width: 200 },
-  { title: '创建用户', dataIndex: 'creatorLabel', width: 110, ellipsis: true },
+  { key: 'updateMode', title: '数据更新方式', dataIndex: 'updateMode', width: 200 },
+  { key: 'creatorLabel', title: '创建用户', dataIndex: 'creatorLabel', width: 110, ellipsis: true },
+  { key: 'createdAt', title: '创建时间', dataIndex: 'createdAt', width: 150, ellipsis: true },
   {
-    title: '操作',
     key: 'action',
-    width: 150,
+    title: '操作',
+    width: 190,
     fixed: 'right',
     customRender: ({ record }: any) =>
       h('span', { class: 'lp-opGroup' }, [
         h('span', { class: 'lp-link', onClick: () => openEditor(editorTypeOf(record as DataTableItem), record as DataTableItem) }, '编辑'),
+        h('span', { class: 'lp-link', onClick: () => startTableRename(record as DataTableItem) }, '重命名'),
         h('span', { class: 'lp-link-danger', onClick: () => deleteTable(record as DataTableItem) }, '删除'),
       ]),
   },
 ];
+
+/** 按「列设置」过滤列；「操作」列始终保留。 */
+const visibleColumns = computed(() =>
+  ALL_COLUMNS.filter((column) => column.key === 'action' || columnVisible.value[column.key] !== false),
+);
+
+/** 横向滚动宽度 = 可见列宽之和 + 选择列宽（保证横向滚动条位置稳定） */
+const tableScrollX = computed(() =>
+  visibleColumns.value.reduce((sum, column) => sum + (Number(column.width) || 120), 0) + 48,
+);
 
 const renderCell = (text: unknown) => (text === null || text === undefined || text === '' ? '-' : String(text));
 

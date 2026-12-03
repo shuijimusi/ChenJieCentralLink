@@ -202,6 +202,15 @@
   min-width: 8px;
 }
 
+/* spec112：查询 / 重置 / 刷新 / 密度 / 列设置 整组靠右（不再被拆散到多行） */
+.lp-filterActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 .lp-iconBtn {
   display: inline-flex;
   align-items: center;
@@ -267,6 +276,44 @@
 /* 表格超宽时在表格内部横向滚动，避免撑破页面把筛选栏挤出去 */
 .lp-table .ant-table-container {
   max-width: 100%;
+}
+
+/* spec112：表格体撑满可用高度 —— 横向滚动条落在分页条正上方（固定在最下面） */
+.lp-resourceRight .lp-tableWrap {
+  overflow: hidden;
+}
+
+/* 高度链：tableWrap → table-wrapper → spin → spin-container → table → container → body */
+.lp-resourceRight .lp-tableWrap .ant-table-wrapper,
+.lp-resourceRight .lp-tableWrap .ant-spin-nested-loading,
+.lp-resourceRight .lp-tableWrap .ant-spin-container,
+.lp-resourceRight .lp-tableWrap .ant-table,
+.lp-resourceRight .lp-tableWrap .ant-table-container {
+  height: 100%;
+}
+
+.lp-resourceRight .lp-tableWrap .ant-spin-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.lp-resourceRight .lp-tableWrap .ant-table-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.lp-resourceRight .lp-tableWrap .ant-table-header {
+  flex: 0 0 auto;
+}
+
+.lp-resourceRight .lp-tableWrap .ant-table-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none !important;
+}
+
+.lp-resourceRight .lp-tableWrap .ant-table-placeholder > td {
+  height: 100%;
 }
 
 .lp-table .ant-table-content {
@@ -491,7 +538,30 @@
   color: var(--lp-text-quaternary);
 }
 
+/* spec112：搜索框 = 放大镜 + 下拉箭头 + 输入 + 右侧筛选图标。
+   前缀（放大镜+箭头）与后缀（筛选）固定不压缩，中间输入框自适应，避免三段重叠。 */
+.lp-searchLead {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  color: var(--lp-text-quaternary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lp-searchLead:hover {
+  color: var(--lp-primary);
+}
+
+.lp-searchCaret {
+  font-size: 10px;
+  line-height: 1;
+}
+
 .lp-searchBox .ant-input-affix-wrapper {
+  flex: 1 1 auto;
+  min-width: 0;
   border: 0 !important;
   box-shadow: none !important;
   background: transparent !important;
@@ -505,6 +575,7 @@
 
 .lp-searchBox .ant-input {
   font-size: 13px;
+  min-width: 0;
 }
 
 .lp-searchBox .ant-input-prefix {
@@ -519,6 +590,8 @@
 
 .lp-searchSuffix {
   display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
   color: var(--lp-text-quaternary);
   cursor: pointer;
   font-size: 13px;
@@ -2103,6 +2176,26 @@
   font-size: 12px;
 }
 
+/* 参考图：标题右侧「已保存」为灰色文字 + 历史记录图标 */
+.lp-editorTitleWrap .lp-editorTag {
+  background: transparent;
+  color: var(--lp-text-tertiary);
+  padding: 0;
+  height: auto;
+}
+
+.lp-editorHistory {
+  display: inline-flex;
+  align-items: center;
+  color: var(--lp-text-tertiary);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.lp-editorHistory:hover {
+  color: var(--lp-primary);
+}
+
 .lp-editorActions {
   display: inline-flex;
   align-items: center;
@@ -2679,4 +2772,237 @@
 
 .page-content::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ============================================================
+   spec112：企业数据页 1:1 复原参考图
+   —— 列设置面板 / 滚动条加粗 / 行内重命名 / 编辑页纯色 / 右侧按钮一致
+   ============================================================ */
+
+/* ---------------- 列设置面板 ---------------- */
+.lp-colTrigger {
+  border: 1px solid var(--lp-border);
+  background: var(--lp-bg-container);
+}
+
+.lp-colPanel {
+  width: 188px;
+  padding: 10px 12px 12px;
+  background: var(--lp-bg-container);
+  border-radius: 8px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08), 0 3px 6px -4px rgba(0, 0, 0, 0.12);
+}
+
+.lp-colPanelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--lp-border);
+}
+
+.lp-colPanelTitle {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--lp-text);
+}
+
+.lp-colReset {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--lp-primary);
+  cursor: pointer;
+}
+
+.lp-colReset:hover {
+  color: #2994ff;
+}
+
+.lp-colItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  font-size: 13px;
+  color: var(--lp-text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.lp-colItem:hover .lp-colName {
+  color: var(--lp-primary);
+}
+
+.lp-colName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------- 滚动条加粗（表格滚动区） ---------------- */
+.lp-table .ant-table-body,
+.lp-table .ant-table-content {
+  scrollbar-width: auto;
+  scrollbar-color: #b8bcc4 transparent;
+}
+
+.lp-table .ant-table-body::-webkit-scrollbar,
+.lp-table .ant-table-content::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+.lp-table .ant-table-body::-webkit-scrollbar-thumb,
+.lp-table .ant-table-content::-webkit-scrollbar-thumb {
+  background: #b8bcc4;
+  border-radius: 7px;
+  border: 2px solid var(--lp-bg-container);
+}
+
+.lp-table .ant-table-body::-webkit-scrollbar-thumb:hover,
+.lp-table .ant-table-content::-webkit-scrollbar-thumb:hover {
+  background: #949aa3;
+}
+
+.lp-table .ant-table-body::-webkit-scrollbar-track,
+.lp-table .ant-table-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------------- 行内重命名输入框 ---------------- */
+.lp-renameTableInput {
+  width: 100%;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--lp-primary);
+  border-radius: 4px;
+  background: var(--lp-bg-container);
+  color: var(--lp-text);
+  font-size: 13px;
+  outline: none;
+}
+
+.lp-renameTableInput:focus {
+  border-color: var(--lp-primary);
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.15);
+}
+
+/* ---------------- 右侧「新建文件夹 / 新建数据集」与左栏一致 ---------------- */
+/* 直接复用 .lp-leftBtns 的全部规则（同一组 class），这里只覆盖容器间距 */
+.lp-rightBtns {
+  margin-bottom: 0;
+}
+
+.lp-rightBtns .ant-btn {
+  width: 115px;
+  height: 32px;
+  font-size: 13px;
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.lp-rightBtns .lp-btnFolder {
+  background: var(--lp-primary-bg);
+  border-color: transparent;
+  color: var(--lp-primary);
+}
+
+.lp-rightBtns .lp-btnFolder:hover {
+  background: var(--lp-primary-bg-hover) !important;
+  border-color: transparent !important;
+  color: var(--lp-primary) !important;
+}
+
+.lp-rightBtns .lp-btnDataset {
+  padding: 0 15px;
+  gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.lp-rightBtns .lp-btnDataset > span {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---------------- 编辑页纯色 ---------------- */
+.lp-editor,
+.lp-editorHeader,
+.lp-editorBody,
+.lp-editorLeft,
+.lp-editorMain,
+.lp-previewPanel,
+.lp-previewHeader,
+.lp-previewBody,
+.lp-sqlPanel,
+.lp-sqlHeader,
+.lp-sqlEditor {
+  background: var(--lp-bg-container);
+}
+
+.lp-sqlEditor {
+  background: var(--lp-bg-container);
+}
+
+.lp-sqlDrag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  flex-shrink: 0;
+  color: var(--lp-text-quaternary);
+  cursor: ns-resize;
+  user-select: none;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.lp-sqlReload {
+  color: var(--lp-text-secondary);
+}
+
+/* EXCEL 编辑页：右侧整宽数据预览（与 SQL 页同构） */
+.lp-excelMain {
+  flex-direction: column;
+}
+
+.lp-excelPreviewPanel {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  border-bottom: 0;
+}
+
+.lp-previewMeta {
+  color: var(--lp-text-tertiary);
+  font-size: 12px;
+}
+
+.lp-excelFileList {
+  margin-top: 12px;
+}
+
+.lp-excelEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 0;
+  color: var(--lp-text-tertiary);
+  font-size: 12px;
+}
+
+/* ---------------- 左栏纵向微调（对齐参考图按钮基线） ----------------
+   参考图 image.png：「新建文件夹 / 新建数据集」按钮顶边在 1912 坐标系 y=148.7，
+   现状为 y=144.0（偏上 5px），这里下移 5px 对齐。 */
+.lp-resourceLeft {
+  padding-top: 17px;
+}
+
+.lp-resourceLeft .lp-leftBtns {
+  margin-bottom: 12px;
 }
