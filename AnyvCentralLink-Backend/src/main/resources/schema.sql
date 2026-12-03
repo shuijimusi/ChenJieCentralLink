@@ -343,7 +343,7 @@ BEGIN
     )
 END;
 
--- 订阅发布运行状态（幂等增加）
+-- 增量同步运行状态（幂等增加）
 IF COL_LENGTH(N'dbo.data_source_tables', N'sync_state') IS NULL
     ALTER TABLE dbo.data_source_tables ADD sync_state NVARCHAR(MAX) NULL;
 

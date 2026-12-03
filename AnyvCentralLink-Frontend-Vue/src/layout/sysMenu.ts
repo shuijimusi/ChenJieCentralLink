@@ -145,7 +145,6 @@ export const fallbackNavs: NavItem[] = [
           { key: '/dataspace/data-center/enterprise-data', label: '企业数据', icon: resolveIcon('TableOutlined'), path: '/dataspace/data-center/enterprise-data' },
           { key: '/dataspace/data-center/source-data', label: '数据源数据', icon: resolveIcon('DatabaseOutlined'), path: '/dataspace/data-center/source-data' },
           { key: '/dataspace/data-center/custom-data', label: '自建数据', icon: resolveIcon('DatabaseOutlined'), path: '/dataspace/data-center/custom-data' },
-          { key: '/dataspace/data-center/sync-logs', label: '同步增量日志', icon: resolveIcon('FileTextOutlined'), path: '/dataspace/data-center/sync-logs' },
         ],
       },
       {
@@ -153,6 +152,7 @@ export const fallbackNavs: NavItem[] = [
         label: '数据治理',
         items: [
           { key: '/dataspace/smds-lite/runs', label: '执行日志', icon: resolveIcon('FileTextOutlined'), path: '/dataspace/smds-lite/runs' },
+          { key: '/dataspace/data-center/sync-logs', label: '同步增量日志', icon: resolveIcon('FileTextOutlined'), path: '/dataspace/data-center/sync-logs' },
         ],
       },
     ],
@@ -205,15 +205,6 @@ export const fallbackNavs: NavItem[] = [
         items: [
           { key: '/mcp-connect/platform', label: '开放平台', icon: resolveIcon('ApiOutlined'), path: '/mcp-connect/platform' },
           { key: '/mcp-connect/properties', label: '全局参数', icon: resolveIcon('SettingOutlined'), path: '/mcp-connect/properties' },
-        ],
-      },
-      {
-        key: 'g-third',
-        label: '第三方连接',
-        items: [
-          { key: '/mcp-connect/triggers', label: '消息触发', icon: resolveIcon('SwapOutlined'), path: '/mcp-connect/triggers' },
-          { key: '/mcp-connect/bots', label: '机器人配置', icon: resolveIcon('SoundOutlined'), path: '/mcp-connect/bots' },
-          { key: '/mcp-connect/oa-etl', label: 'OA ETL', icon: resolveIcon('SwapOutlined'), path: '/mcp-connect/oa-etl' },
         ],
       },
     ],

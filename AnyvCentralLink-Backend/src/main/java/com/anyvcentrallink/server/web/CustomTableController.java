@@ -22,7 +22,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 数据空间 - 自建数据：表结构/字段别名为真实数据库操作，数据行只读，自动走订阅发布同步落 pkl。 */
+/** 数据空间 - 自建数据：表结构/字段别名为真实数据库操作，数据行只读，自动走 CDC 同步落 pkl。 */
 @RestController
 @RequestMapping("/api/custom-tables")
 @RequiredArgsConstructor

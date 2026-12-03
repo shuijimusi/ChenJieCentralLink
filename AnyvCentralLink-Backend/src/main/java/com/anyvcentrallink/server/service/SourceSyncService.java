@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 数据源数据同步编排：
  * 1）全量查询源表并落盘为 库名.表名.pkl；
- * 2）增量按连接上配置的同步方式执行：CDC 或订阅发布（触发器 / 事务复制）；
+ * 2）增量只走 CDC；
  * 3）增量事件通过内置轻量 MQ（见 LightMqService）异步消费。
  */
 @Slf4j
@@ -127,7 +127,8 @@ public class SourceSyncService {
                 entity.setRowCount(affected);
             }
             tableRepository.save(entity);
-            finishJob(job, "success", affected, null);
+            // 只记录有变更的全量/增量；0 行轮询心跳不再落库，避免 sync_jobs 无限增长
+            finishJob(job, "success", affected, null, fullJob || affected > 0);
             if (fullJob) {
                 subscriptionSyncService.autoEnable(entity);
             }
@@ -162,7 +163,7 @@ public class SourceSyncService {
             }
             entity.setUpdatedAt(TimeUtil.now());
             tableRepository.save(entity);
-            finishJob(job, "failed", affected, error);
+            finishJob(job, "error", affected, error, true);
             return affected;
         } finally {
             running.remove(tableId);
@@ -457,15 +458,18 @@ public class SourceSyncService {
         job.setJobType(type);
         job.setStatus("running");
         job.setStartAt(TimeUtil.now());
-        return jobRepository.save(job);
+        // 先不落库：只有真正产生变更或失败时才保存，避免 0 行轮询刷日志
+        return job;
     }
 
-    private void finishJob(SyncJobEntity job, String status, int rows, String message) {
+    private void finishJob(SyncJobEntity job, String status, int rows, String message, boolean persist) {
         job.setStatus(status);
         job.setRowsAffected(rows);
         job.setEndAt(TimeUtil.now());
         job.setMessage(truncate(message, 500));
-        jobRepository.save(job);
+        if (persist) {
+            jobRepository.save(job);
+        }
     }
 
     private String maxValue(Connection c, DataSourceTableEntity entity, String pk) {

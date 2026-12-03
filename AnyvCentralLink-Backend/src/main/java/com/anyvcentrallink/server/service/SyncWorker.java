@@ -2,6 +2,7 @@ package com.anyvcentrallink.server.service;
 
 import com.anyvcentrallink.server.common.TimeUtil;
 import com.anyvcentrallink.server.entity.DataSourceTableEntity;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
 import com.anyvcentrallink.server.repository.DataSourceTableRepository;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -14,7 +15,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** 轻量 MQ 消费者 + 增量订阅调度（CDC / 触发器订阅 / 事务复制）。 */
+/** 轻量 MQ 消费者 + 增量同步调度（仅 CDC）。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -24,6 +25,7 @@ public class SyncWorker {
     private final SourceSyncService sourceSyncService;
     private final SubscriptionSyncService subscriptionSyncService;
     private final DataSourceTableRepository tableRepository;
+    private final DataConnectionRepository connectionRepository;
 
     private final AtomicBoolean running = new AtomicBoolean(true);
     private Thread consumer;
@@ -68,8 +70,38 @@ public class SyncWorker {
                 table.setUpdatedAt(TimeUtil.now());
                 tableRepository.save(table);
             }
+            // 历史数据迁移：订阅发布/触发器/事务复制统一归一到 CDC，首次全量会先 enable CDC
+            if (isLegacySyncMode(table.getSyncMode())) {
+                table.setSyncMode("CDC");
+                table.setCdcEnabled(false);
+                table.setCdcCaptureInstance(null);
+                table.setCdcFromLsn(null);
+                table.setSyncStatus("pending");
+                table.setUpdatedAt(TimeUtil.now());
+                tableRepository.save(table);
+            }
+            String previousError = table.getLastError() == null ? "" : table.getLastError();
+            boolean unrecoverable = previousError.contains("数据连接不存在")
+                    || previousError.contains("对象名")
+                    || previousError.contains("无效");
+            // CDC 尚未开启的表（含刚开启库级 CDC 后重启）重新走一次全量；源表已不存在的孤儿记录不再重试
+            if (!unrecoverable
+                    && "CDC".equalsIgnoreCase(table.getSyncMode())
+                    && !Boolean.TRUE.equals(table.getCdcEnabled())) {
+                table.setSyncStatus("pending");
+                table.setUpdatedAt(TimeUtil.now());
+                tableRepository.save(table);
+            }
             String status = table.getSyncStatus();
             if ("pending".equals(status) || "running".equals(status)) {
+                // 数据连接已被删除时不再反复投递，避免每次启动写一条“连接不存在”失败日志
+                if (!connectionRepository.existsById(table.getConnectionId())) {
+                    table.setSyncStatus("failed");
+                    table.setLastError("数据连接不存在，已停止同步");
+                    table.setUpdatedAt(TimeUtil.now());
+                    tableRepository.save(table);
+                    continue;
+                }
                 lightMq.publish(table.getId(), "FULL");
                 count++;
             }
@@ -77,6 +109,16 @@ public class SyncWorker {
         if (count > 0) {
             log.info("启动恢复：已重新投递 {} 张未完成首次全量的数据表", count);
         }
+    }
+
+    /** 历史版本遗留的订阅发布 / 触发器 / 事务复制同步方式。 */
+    private boolean isLegacySyncMode(String mode) {
+        if (mode == null) {
+            return false;
+        }
+        return "PUBSUB".equalsIgnoreCase(mode)
+                || "SUB_TRIGGER".equalsIgnoreCase(mode)
+                || "SUB_REPLICATION".equalsIgnoreCase(mode);
     }
 
     /** 按每张表配置的采集间隔把增量订阅投递到轻量 MQ。 */

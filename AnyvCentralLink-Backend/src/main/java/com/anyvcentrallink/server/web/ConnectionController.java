@@ -94,13 +94,7 @@ public class ConnectionController {
             body.setCategory(body.getType() != null && body.getType().toLowerCase().contains("金蝶")
                     ? "kingdee" : "database");
         }
-        if (body.getSyncMode() == null || body.getSyncMode().isBlank()) {
-            body.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
-        }
-        if (com.anyvcentrallink.server.common.SyncMode.PUBSUB.equalsIgnoreCase(body.getSyncMode())
-                && (body.getPubsubType() == null || body.getPubsubType().isBlank())) {
-            body.setPubsubType(com.anyvcentrallink.server.common.SyncMode.SUB_TRIGGER);
-        }
+        body.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
         if (body.getCreator() == null) {
             body.setCreator("开发人员");
         }
@@ -119,12 +113,18 @@ public class ConnectionController {
     @PutMapping("/{id}")
     public DataConnectionEntity updateById(@PathVariable String id, @RequestBody DataConnectionEntity body) {
         DataConnectionEntity existing = find(id);
+        // 编辑时密码留空表示不修改，避免前端不回传明文导致密码被清空
+        if (body.getPassword() == null || body.getPassword().isBlank()) {
+            body.setPassword(null);
+        }
         MergeUtil.copyNonNull(body, existing);
         if (existing.getName() == null || existing.getName().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入连接名称");
         }
         existing.setName(existing.getName().trim());
         ensureUniqueName(existing.getName(), existing.getId());
+        // 历史连接保存时一律归一到 CDC
+        existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
         existing.setUpdatedAt(TimeUtil.now());
         return repo.save(existing);
     }
@@ -165,19 +165,28 @@ public class ConnectionController {
     /** 表单直测：未保存的新连接按当前表单配置测试，成功后不落库。 */
     @PostMapping("/test")
     public boolean testDraft(@RequestBody DataConnectionEntity body) {
-        return jdbc.testConnection(body);
+        return jdbc.testConnection(withStoredPassword(body));
+    }
+
+    /** 编辑态未重输密码时，用库里已保存的密码做测试。 */
+    private DataConnectionEntity withStoredPassword(DataConnectionEntity body) {
+        if (body.getId() != null && !body.getId().isBlank()
+                && (body.getPassword() == null || body.getPassword().isBlank())) {
+            repo.findById(body.getId()).ifPresent(existing -> body.setPassword(existing.getPassword()));
+        }
+        return body;
     }
 
     /** 表单「同步方式测试」：新建连接必须通过后才能保存。 */
     @PostMapping("/test-sync")
     public Map<String, Object> testSync(@RequestBody DataConnectionEntity body) {
-        return jdbc.testSyncMode(body, body.getSyncMode());
+        return jdbc.testSyncMode(withStoredPassword(body), body.getSyncMode());
     }
 
     /** 表单「获取列表」：按当前表单配置读取服务器数据库列表。 */
     @PostMapping("/databases")
     public java.util.List<String> databases(@RequestBody DataConnectionEntity body) {
-        return jdbc.listDatabases(body);
+        return jdbc.listDatabases(withStoredPassword(body));
     }
 
     private DataConnectionEntity find(String id) {

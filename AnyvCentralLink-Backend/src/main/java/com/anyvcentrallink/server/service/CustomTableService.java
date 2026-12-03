@@ -46,7 +46,7 @@ import java.util.regex.Pattern;
 /**
  * 自建数据：表与字段为真实 SQL Server 表（custom 架构，与平台元数据同库），
  * 页面只维护表结构/字段别名，数据行由数据库连接写入；
- * 建表与加字段后自动注册到数据源同步链路，走「订阅发布（触发器）」增量并落盘 pkl。
+ * 建表与加字段后自动注册到数据源同步链路，走 CDC 增量并落盘 pkl。
  */
 @Slf4j
 @Service
@@ -58,7 +58,7 @@ public class CustomTableService {
     /** 平台自身数据库连接 id（数据源同步链路复用）。 */
     public static final String SELF_CONNECTION_ID = "conn-platform-self";
     public static final String SELF_CONNECTION_NAME = "平台自建数据库";
-    /** 系统主键列，订阅触发器需要主键。 */
+    /** 系统主键列，CDC 增量需要主键。 */
     private static final String SYSTEM_PK = "id";
     private static final Pattern IDENT = Pattern.compile("^[\\p{IsHan}A-Za-z_][\\p{IsHan}A-Za-z0-9_]{0,60}$");
     private static final DateTimeFormatter DATETIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -264,7 +264,7 @@ public class CustomTableService {
             try {
                 subscriptionSyncService.disable(source);
             } catch (Exception e) {
-                log.warn("关闭自建表订阅失败 {}: {}", name, e.getMessage());
+                log.warn("关闭自建表增量同步失败 {}: {}", name, e.getMessage());
             }
         }
         try {
@@ -335,7 +335,7 @@ public class CustomTableService {
     /* ------------------------------ 同步链路对接 ------------------------------ */
 
     /**
-     * 把自建表注册进数据源同步链路：平台自身连接 + data_source_tables 行 + 订阅发布（触发器）增量。
+     * 把自建表注册进数据源同步链路：平台自身连接 + data_source_tables 行 + CDC 增量。
      * 首次/缺 pkl 时投递全量，其余情况确保增量订阅已开启。
      */
     public void registerPipeline(CustomTableEntity table, boolean fullSync) {
@@ -354,7 +354,7 @@ public class CustomTableService {
                 source.setDisplayName(table.getName());
                 source.setPklPath(pklService.relative(
                         pklService.resolveForFolder(database, table.getName(), table.getFolder())));
-                source.setSyncMode(SyncMode.SUB_TRIGGER);
+                source.setSyncMode(SyncMode.CDC);
                 source.setCdcEnabled(false);
                 source.setOwner(table.getOwner());
                 source.setCreatedAt(TimeUtil.now());
@@ -374,7 +374,7 @@ public class CustomTableService {
             if (fullSync || !Files.exists(pklService.resolve(database, table.getName()))) {
                 lightMq.publish(source.getId(), "FULL");
             }
-            // 订阅发布（触发器）：自建表有系统主键，触发器变更写入订阅表，SyncWorker 定时消费落 pkl
+            // CDC：自建表有系统主键，SyncWorker 定时消费 CDC 变更落 pkl
             if (!subscriptionSyncService.isEnabled(source)) {
                 subscriptionSyncService.enable(source);
             }
@@ -394,7 +394,7 @@ public class CustomTableService {
         }
     }
 
-    /** 应用启动：确保平台自建连接存在，并把所有自建表重新纳入订阅发布同步。 */
+    /** 应用启动：确保平台自建连接存在，并把所有自建表重新纳入 CDC 同步。 */
     public void bootstrap() {
         try {
             ensureSelfConnection();
@@ -442,8 +442,7 @@ public class CustomTableService {
         conn.setDatabase(platformDatabase());
         conn.setUsername(datasourceUsername);
         conn.setPassword(datasourcePassword);
-        conn.setSyncMode(SyncMode.PUBSUB);
-        conn.setPubsubType(SyncMode.SUB_TRIGGER);
+        conn.setSyncMode(SyncMode.CDC);
         conn.setSyncOptions("{\"intervalSeconds\":15,\"retentionDays\":7}");
         conn.setUpdatedAt(TimeUtil.now());
         return connectionRepo.save(conn);

@@ -330,6 +330,8 @@ export interface ConnectionItem {
   creator: string;
   updatedAt: string;
   password?: string;
+  /** 后端只回传掩码，不返回明文 */
+  passwordMask?: string;
 }
 
 export interface SyncTestResult {

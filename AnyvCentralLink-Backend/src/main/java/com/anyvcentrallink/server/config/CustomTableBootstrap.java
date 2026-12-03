@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 启动即开启自建数据同步：确保平台自建数据库连接存在，并把所有自建表重新挂到
- * 「订阅发布（触发器）」增量链路上；后续新增表由 CustomTableService 建表时自动开启。
+ * 「CDC」增量链路上；后续新增表由 CustomTableService 建表时自动开启。
  */
 @Slf4j
 @Component

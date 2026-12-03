@@ -363,10 +363,6 @@
               {{ conn.name }}
             </div>
           </div>
-          <div v-if="createConnection" class="scConnMeta">
-            数据库 {{ createConnection.database || '-' }}<br />
-            增量方式 {{ SYNC_MODE_LABEL[createSyncMode] || createSyncMode }}
-          </div>
         </aside>
         <section class="scMain">
           <div class="scToolbar">
@@ -765,7 +761,6 @@ const createPage = ref(1);
 const createPageSize = 72;
 const createConnection = computed(() => connections.value.find((item) => item.id === createForm.connectionId));
 const createDatabase = computed(() => createConnection.value?.database || '');
-const createSyncMode = computed(() => connectionSyncModeOf(createConnection.value));
 const selectedCount = computed(() => createSelected.value.length);
 /** 已加入数据源数据的源表（按连接 + 库 + 表判断），用于置灰禁用 */
 const addedSourceTableKeys = computed(() => {
@@ -1994,7 +1989,7 @@ void openPermissions;
 .scPage {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 170px);
+  height: calc(100vh - 150px);
   min-height: 480px;
   background: #fff;
   border-radius: 6px;
@@ -2029,13 +2024,14 @@ void openPermissions;
   display: flex;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 }
 .scSide {
-  width: 190px;
-  flex: 0 0 190px;
+  width: 160px;
+  flex: 0 0 160px;
   display: flex;
   flex-direction: column;
-  padding: 14px 0;
+  padding: 12px 0;
   border-right: 1px solid #f0f0f0;
 }
 .scSideTitle {
@@ -2046,10 +2042,14 @@ void openPermissions;
 .scConnList {
   flex: 1;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+.scConnList::-webkit-scrollbar {
+  display: none;
 }
 .scConnItem {
-  padding: 9px 18px;
-  font-size: 14px;
+  padding: 8px 14px;
+  font-size: 13px;
   color: rgba(26, 26, 26, 0.75);
   cursor: pointer;
   border-left: 2px solid transparent;
@@ -2076,7 +2076,8 @@ void openPermissions;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px 0;
+  padding: 10px 14px 0;
+  overflow: hidden;
 }
 .scToolbar {
   display: flex;
@@ -2108,36 +2109,42 @@ void openPermissions;
 .scChips {
   flex: 1;
   display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(12, 30px);
-  grid-auto-columns: max-content;
-  gap: 8px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-auto-rows: minmax(30px, auto);
+  grid-auto-flow: row;
+  gap: 6px;
   align-content: start;
-  justify-content: start;
-  overflow: auto;
-  padding: 2px 4px 12px;
+  overflow: hidden;
+  padding: 2px 2px 8px;
+  scrollbar-width: none;
+}
+.scChips::-webkit-scrollbar {
+  display: none;
 }
 .scChip {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 5px;
   width: 100%;
-  min-width: 200px;
-  max-width: 340px;
-  height: 30px;
-  padding: 0 10px;
+  min-width: 0;
+  height: auto;
+  min-height: 30px;
+  padding: 5px 7px;
   border: 1px solid #e6f4fc;
   border-radius: 4px;
   background: #e6f4fc;
   color: rgba(26, 26, 26, 0.82);
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 15px;
+  text-align: left;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
 }
 .scChip span {
   overflow: visible;
   text-overflow: clip;
-  white-space: nowrap;
+  white-space: normal;
+  word-break: break-all;
 }
 .scChip:hover {
   background: #d8eefe;

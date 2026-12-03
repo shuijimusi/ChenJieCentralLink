@@ -8,7 +8,7 @@
       <div class="lp-resourceLeft">
         <div class="lp-searchBox">
           <SearchOutlined class="lp-searchIcon" />
-          <a-input v-model:value="treeKeyword" placeholder="搜索连接 / 数据表" allow-clear />
+          <a-input v-model:value="treeKeyword" placeholder="搜索连接 / 库 / 表" allow-clear />
         </div>
         <div class="lp-tree lp-treeBox lp-treeHideSwitcher">
           <a-tree
@@ -23,6 +23,7 @@
               <span class="lp-treeNode">
                 <span class="lp-treeIconSlot">
                   <HomeFilled v-if="node.type === 'root'" class="lp-homeIcon" style="font-size: 14px" />
+                  <FolderFilled v-else-if="node.type === 'folder'" style="color: #f7b500; font-size: 14px" />
                   <TableOutlined v-else-if="node.type === 'table'" style="color: #247fff; font-size: 15px" />
                   <DatabaseOutlined v-else style="color: #247fff; font-size: 14px" />
                 </span>
@@ -32,13 +33,15 @@
               </span>
             </template>
           </a-tree>
-          <div v-if="!tables.length" class="lp-treeEmptyTip">还没有数据源表，请先在「数据源数据」接入。</div>
+          <div v-if="!sourceTables.length && !customTables.length" class="lp-treeEmptyTip">
+            还没有数据表，请先在「数据源数据」或「自建数据」接入。
+          </div>
         </div>
       </div>
 
       <div class="lp-resourceRight">
         <div class="lp-crumb">
-          <span class="lp-link" @click="selectAll">全部同步</span>
+          <span class="lp-link" @click="selectAll">全部日志</span>
           <span v-if="selectionLabel">
             <span style="margin: 0 4px">/</span>
             <span>{{ selectionLabel }}</span>
@@ -53,7 +56,7 @@
           </div>
           <span class="lp-resMeta lp-resMetaBelow">
             <span>日志 {{ filteredLogs.length }} 条</span>
-            <span>数据表 {{ tables.length }} 张</span>
+            <span>数据表 {{ sourceTables.length + customTables.length }} 张</span>
           </span>
         </div>
 
@@ -119,15 +122,40 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { message } from 'ant-design-vue';
-import { DatabaseOutlined, FileTextOutlined, HomeFilled, SearchOutlined, TableOutlined } from '@ant-design/icons-vue';
+import {
+  DatabaseOutlined,
+  FileTextOutlined,
+  FolderFilled,
+  HomeFilled,
+  SearchOutlined,
+  TableOutlined,
+} from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
-import { dataSourceApi, syncLogApi, type DataSourceTable, type SyncLogItem } from '../../api';
+import {
+  customTableApi,
+  dataSourceApi,
+  syncLogApi,
+  type CustomTableItem,
+  type DataSourceTable,
+  type SyncLogItem,
+} from '../../api';
 
-const tables = ref<DataSourceTable[]>([]);
+type Filter = {
+  tableId?: string;
+  tableKind?: 'source' | 'custom';
+  connectionName?: string;
+  databaseName?: string;
+  folderPath?: string;
+};
+
+type FolderItem = { id: string; name: string; folder: string };
+
+const sourceTables = ref<DataSourceTable[]>([]);
+const customTables = ref<CustomTableItem[]>([]);
 const logs = ref<SyncLogItem[]>([]);
 const loading = ref(false);
 const treeKeyword = ref('');
@@ -135,6 +163,8 @@ const keyword = ref('');
 const statusFilter = ref('all');
 const typeFilter = ref('all');
 const selectedKey = ref('all');
+const selectedLabel = ref('');
+const activeFilter = ref<Filter>({});
 const expandedKeys = ref<string[]>([]);
 const density = ref('standard');
 const page = ref(1);
@@ -156,58 +186,178 @@ const TYPE_OPTIONS = [
   { label: '订阅', value: 'SUB' },
 ];
 
-const treeData = computed(() => {
+const filterMap = new Map<string, Filter>();
+
+const matchesTreeKeyword = (text: string) => {
   const kw = treeKeyword.value.trim().toLowerCase();
-  const groups = new Map<string, { key: string; title: string; type: string; children: any[] }>();
-  tables.value
-    .filter((table) => {
-      if (!kw) return true;
-      return `${table.tableName} ${table.displayName || ''} ${table.connectionName || ''}`
-        .toLowerCase()
-        .includes(kw);
-    })
-    .forEach((table) => {
-      const connKey = table.connectionId || table.connectionName || 'unknown';
-      if (!groups.has(connKey)) {
-        groups.set(connKey, {
-          key: `conn:${connKey}`,
-          title: table.connectionName || table.databaseName || connKey,
-          type: 'conn',
-          children: [],
+  return !kw || text.toLowerCase().includes(kw);
+};
+
+/** 把扁平表按 folder 路径还原成文件夹树 + 表叶子。 */
+const renderTables = (
+  items: FolderItem[],
+  kind: 'source' | 'custom',
+  scope: string,
+): any[] => {
+  interface FolderNode {
+    name: string;
+    path: string;
+    children: Map<string, FolderNode>;
+    tables: FolderItem[];
+  }
+  const root: FolderNode = { name: '', path: '', children: new Map(), tables: [] };
+  items.forEach((item) => {
+    const parts = String(item.folder || '')
+      .split('/')
+      .map((part) => part.trim())
+      .filter(Boolean);
+    let node = root;
+    parts.forEach((part) => {
+      if (!node.children.has(part)) {
+        node.children.set(part, {
+          name: part,
+          path: node.path ? `${node.path}/${part}` : part,
+          children: new Map(),
+          tables: [],
         });
       }
-      groups.get(connKey)!.children.push({
-        key: `table:${table.id}`,
-        title: table.displayName || table.tableName,
-        type: 'table',
-      });
+      node = node.children.get(part)!;
     });
-  const children = Array.from(groups.values());
-  return [{ key: 'all', title: '全部同步', type: 'root', children }];
-});
+    node.tables.push(item);
+  });
+  const walk = (node: FolderNode): any[] => {
+    const folders = Array.from(node.children.values())
+      .filter((child) => matchesTreeKeyword(child.name) || hasMatchingTable(child))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+      .map((child) => {
+        const key = `folder:${scope}:${child.path}`;
+        const ids = collectTableIds(child);
+        filterMap.set(key, {
+          tableKind: kind,
+          folderPath: child.path,
+          ...(kind === 'source' ? parseScope(scope) : {}),
+          tableId: ids.length === 1 ? ids[0] : undefined,
+        } as Filter);
+        return {
+          key,
+          title: child.name,
+          type: 'folder',
+          children: walk(child),
+        };
+      });
+    const leaves = node.tables
+      .filter((item) => matchesTreeKeyword(item.name))
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+      .map((item) => {
+        const key = `table:${kind}:${item.id}`;
+        filterMap.set(key, { tableId: item.id, tableKind: kind });
+        return { key, title: item.name, type: 'table', isLeaf: true };
+      });
+    return [...folders, ...leaves];
+  };
+  const hasMatchingTable = (node: FolderNode): boolean =>
+    node.tables.some((item) => matchesTreeKeyword(item.name)) ||
+    Array.from(node.children.values()).some(hasMatchingTable);
+  const collectTableIds = (node: FolderNode): string[] => [
+    ...node.tables.map((item) => item.id),
+    ...Array.from(node.children.values()).flatMap(collectTableIds),
+  ];
+  return walk(root);
+};
 
-const selectedTableId = computed(() =>
-  selectedKey.value.startsWith('table:') ? selectedKey.value.slice('table:'.length) : '',
-);
-const selectedConnectionName = computed(() => {
-  if (!selectedKey.value.startsWith('conn:')) return '';
-  const key = selectedKey.value.slice('conn:'.length);
-  return tables.value.find((table) => (table.connectionId || table.connectionName) === key)?.connectionName || '';
-});
-const selectionLabel = computed(() => {
-  if (selectedTableId.value) {
-    const table = tables.value.find((item) => item.id === selectedTableId.value);
-    return table ? table.displayName || table.tableName : '';
-  }
-  return selectedConnectionName.value;
+const parseScope = (scope: string): Filter => {
+  const [connectionName, databaseName] = scope.split('||');
+  return { connectionName, databaseName };
+};
+
+const treeData = computed(() => {
+  filterMap.clear();
+  const customNode = {
+    key: 'custom',
+    title: '自建数据库',
+    type: 'db',
+    children: renderTables(
+      customTables.value.map((item) => ({ id: item.id, name: item.name, folder: item.folder })),
+      'custom',
+      'custom||',
+    ),
+  };
+  filterMap.set('custom', { tableKind: 'custom' });
+
+  const groups = new Map<string, { id: string; name: string; databases: Map<string, DataSourceTable[]> }>();
+  sourceTables.value.forEach((table) => {
+    const connectionKey = table.connectionId || table.connectionName || 'unknown';
+    if (!groups.has(connectionKey)) {
+      groups.set(connectionKey, {
+        id: connectionKey,
+        name: table.connectionName || table.databaseName || connectionKey,
+        databases: new Map(),
+      });
+    }
+    const group = groups.get(connectionKey)!;
+    const database = table.databaseName || '默认库';
+    if (!group.databases.has(database)) group.databases.set(database, []);
+    group.databases.get(database)!.push(table);
+  });
+
+  const connectionNodes = Array.from(groups.values())
+    .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+    .map((group) => {
+      const connectionKey = `conn:${group.id}`;
+      filterMap.set(connectionKey, { connectionName: group.name });
+      const databaseNodes = Array.from(group.databases.entries())
+        .sort((a, b) => a[0].localeCompare(b[0], 'zh-CN'))
+        .map(([database, tables]) => {
+          const databaseKey = `db:${group.id}:${database}`;
+          filterMap.set(databaseKey, { connectionName: group.name, databaseName: database });
+          return {
+            key: databaseKey,
+            title: database,
+            type: 'db',
+            children: renderTables(
+              tables.map((table) => ({
+                id: table.id,
+                name: table.displayName || table.tableName,
+                folder: table.folder,
+              })),
+              'source',
+              `${group.name}||${database}`,
+            ),
+          };
+        });
+      return {
+        key: connectionKey,
+        title: group.name,
+        type: 'conn',
+        children: databaseNodes,
+      };
+    });
+
+  return [{ key: 'all', title: '全部日志', type: 'root', children: [customNode, ...connectionNodes] }];
 });
 
 const filteredLogs = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
+  const filter = activeFilter.value;
   return logs.value.filter((log) => {
     if (statusFilter.value !== 'all' && log.status !== statusFilter.value) return false;
     if (typeFilter.value !== 'all' && log.jobType !== typeFilter.value) return false;
-    if (selectedConnectionName.value && log.connectionName !== selectedConnectionName.value) return false;
+    if (filter.tableId && log.tableId !== filter.tableId) return false;
+    if (filter.tableKind === 'custom') return false;
+    if (filter.connectionName && log.connectionName !== filter.connectionName) return false;
+    if (filter.databaseName && log.databaseName !== filter.databaseName) return false;
+    if (filter.folderPath) {
+      const ids = new Set(
+        sourceTables.value
+          .filter(
+            (table) =>
+              (table.folder || '') === filter.folderPath ||
+              (table.folder || '').startsWith(`${filter.folderPath}/`),
+          )
+          .map((table) => table.id),
+      );
+      if (!ids.has(log.tableId)) return false;
+    }
     if (!kw) return true;
     return `${log.displayName} ${log.tableName} ${log.connectionName} ${log.databaseName} ${log.message || ''}`
       .toLowerCase()
@@ -218,6 +368,7 @@ const pagedLogs = computed(() => {
   const start = (page.value - 1) * pageSize.value;
   return filteredLogs.value.slice(start, start + pageSize.value);
 });
+const selectionLabel = computed(() => selectedLabel.value);
 
 const columns = [
   { title: '开始时间', dataIndex: 'startAt', key: 'startAt', width: 170 },
@@ -232,9 +383,15 @@ const columns = [
 ];
 
 const statusColor = (status: string) =>
-  status === 'success' ? 'green' : status === 'error' ? 'red' : 'blue';
+  status === 'success' ? 'green' : status === 'error' || status === 'failed' ? 'red' : 'blue';
 const statusText = (status: string) =>
-  status === 'success' ? '成功' : status === 'error' ? '失败' : status === 'running' ? '进行中' : status || '-';
+  status === 'success'
+    ? '成功'
+    : status === 'error' || status === 'failed'
+      ? '失败'
+      : status === 'running'
+        ? '进行中'
+        : status || '-';
 const typeText = (type: string) =>
   type === 'FULL' ? '全量' : type === 'INCR' ? '增量' : type === 'SUB' ? '订阅' : type || '-';
 const durationText = (log: SyncLogItem) => {
@@ -248,11 +405,17 @@ const durationText = (log: SyncLogItem) => {
 
 const loadTables = async () => {
   try {
-    const result = await dataSourceApi.list({ page: 1, pageSize: 500 });
-    tables.value = result.list || [];
-    if (!expandedKeys.value.length) {
-      expandedKeys.value = treeData.value[0]?.children?.map((node: any) => node.key) || [];
-    }
+    const [source, custom] = await Promise.all([
+      dataSourceApi.list({ page: 1, pageSize: 1000 }),
+      customTableApi.list({ page: 1, pageSize: 1000 }),
+    ]);
+    sourceTables.value = source.list || [];
+    customTables.value = custom.list || [];
+    const root = treeData.value[0];
+    expandedKeys.value = [
+      'all',
+      ...(root?.children || []).map((node: any) => node.key),
+    ];
   } catch (error) {
     message.error(`数据表加载失败：${(error as Error).message}`);
   }
@@ -261,10 +424,7 @@ const loadTables = async () => {
 const loadLogs = async () => {
   loading.value = true;
   try {
-    logs.value = await syncLogApi.list({
-      tableId: selectedTableId.value || undefined,
-      limit: 1000,
-    });
+    logs.value = await syncLogApi.list({ limit: 1000 });
     page.value = 1;
   } catch (error) {
     message.error(`同步日志加载失败：${(error as Error).message}`);
@@ -278,17 +438,23 @@ const loadAll = async () => {
   await loadLogs();
 };
 
+const updateSelection = (key: string, label = '') => {
+  selectedKey.value = key;
+  selectedLabel.value = label;
+  activeFilter.value = filterMap.get(key) || {};
+  page.value = 1;
+};
+
 const onExpand = (keys: any[]) => {
   expandedKeys.value = keys.map((key) => String(key));
 };
-const onSelect = (keys: any[]) => {
+const onSelect = (keys: any[], info: any) => {
   if (!keys.length) return;
-  selectedKey.value = String(keys[0]);
-  void loadLogs();
+  const key = String(keys[0]);
+  updateSelection(key, String(info?.node?.title || ''));
 };
 const selectAll = () => {
-  selectedKey.value = 'all';
-  void loadLogs();
+  updateSelection('all', '');
 };
 
 onMounted(loadAll);

@@ -160,10 +160,6 @@
           <a-radio-group v-model:value="form.type" class="conn-typeGrid">
             <a-radio v-for="type in DB_TYPES" :key="type" :value="type">{{ type }}</a-radio>
           </a-radio-group>
-          <div class="conn-typeSubLabel">金蝶第三方应用</div>
-          <a-radio-group v-model:value="form.type" class="conn-typeGrid">
-            <a-radio v-for="type in KINGDEE_TYPES" :key="type" :value="type">{{ type }}</a-radio>
-          </a-radio-group>
         </a-form-item>
         <a-form-item label="服务器地址" name="host" :rules="[{ required: true, message: '请输入地址' }]">
           <a-input v-model:value="form.host" placeholder="例如：127.0.0.1" />
@@ -177,7 +173,7 @@
         <a-form-item label="密码" name="password">
           <a-input-password
             v-model:value="form.password"
-            :placeholder="editing ? '不修改请留空' : '请输入密码'"
+            :placeholder="editing ? (editing.passwordMask ? `${editing.passwordMask}（已保存，留空不修改）` : '不修改请留空') : '请输入密码'"
           />
         </a-form-item>
         <a-form-item label="数据库名称" name="database" :rules="[{ required: true, message: '请输入数据库名称' }]">
@@ -216,53 +212,18 @@
             文件首行需包含：表名、字段名、中文名（可选：字段说明）；字典按该连接所属数据库生效
           </div>
         </a-form-item>
-        <template v-if="isKingdee">
-          <a-form-item
-            label="账套编码"
-            name="accountSetCode"
-            :rules="[{ required: true, message: '请输入账套编码，如 JHYH' }]"
-            extra="MCP 询数用它区分账套，同公司多账套必须唯一"
-          >
-            <a-input v-model:value="form.accountSetCode" placeholder="如 JHYH / LST / THYH" />
-          </a-form-item>
-          <a-form-item label="账套名称" name="accountSetName">
-            <a-input v-model:value="form.accountSetName" placeholder="如 金华亚虎 / 罗赛特 / 泰国亚虎" />
-          </a-form-item>
-        </template>
         <a-form-item
           label="增量同步方式"
           name="syncMode"
-          extra="CDC 与订阅发布二选一；订阅发布走同库触发器 + 变更表，不建副本库。"
+          extra="平台只使用 SQL Server CDC 变更捕获，不再创建触发器或事务复制。"
         >
-          <a-radio-group v-model:value="form.syncMode" @change="syncTestResult = null">
-            <a-radio-button value="CDC">CDC 变更捕获</a-radio-button>
-            <a-radio-button value="PUBSUB">订阅发布</a-radio-button>
-          </a-radio-group>
+          <a-tag color="blue">CDC 变更捕获</a-tag>
           <div v-if="syncTestResult" :class="['conn-syncState', syncTestResult.ok ? 'is-ok' : 'is-fail']">
             {{ syncTestResult.message }}
           </div>
         </a-form-item>
-        <template v-if="syncModeValue === 'PUBSUB'">
-          <a-form-item
-            label="发布方式"
-            extra="订阅发布固定使用同库触发器：在源表上建变更触发器、写同库变更表，由系统自动逐表启用，不创建副本库与分发库。"
-          >
-            <span>同库触发器（无需从库）</span>
-
-          </a-form-item>
-          <a-form-item label="采集间隔（秒）" name="intervalSeconds">
-            <a-input v-model:value="form.intervalSeconds" type="number" :min="1" placeholder="15" />
-          </a-form-item>
-          <a-form-item label="变更表保留天数" name="retentionDays">
-            <a-input v-model:value="form.retentionDays" type="number" :min="1" placeholder="7" />
-          </a-form-item>
-        </template>
-        <a-form-item
-          label="扩展配置"
-          name="configJson"
-          extra='可选，例如 {"jdbcUrl":"jdbc:sqlserver://127.0.0.1:1433;databaseName=K3DB"}，配置后优先使用。'
-        >
-          <a-textarea v-model:value="form.configJson" :rows="2" placeholder='{"jdbcUrl":"..."}' />
+        <a-form-item label="采集间隔（秒）" name="intervalSeconds">
+          <a-input v-model:value="form.intervalSeconds" type="number" :min="1" placeholder="15" />
         </a-form-item>
       </a-form>
       <template #footer>
@@ -329,7 +290,6 @@ const DB_TYPES = [
   '瀚高',
 ];
 
-const KINGDEE_TYPES = ['金蝶K3(SQL Server)', '金蝶云星空(SQL Server)', '金蝶EAS(Oracle)'];
 
 const SYNC_MODE_LABEL: Record<string, string> = {
   CDC: 'CDC 变更捕获',
@@ -444,9 +404,6 @@ const pageRows = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value),
 );
 const size = computed(() => (density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle'));
-const selectedType = computed(() => form.type || '');
-const isKingdee = computed(() => String(selectedType.value).startsWith('金蝶'));
-const syncModeValue = computed(() => form.syncMode || 'CDC');
 const typeCount = computed(() => new Set(connections.value.map((c) => c.type)).size);
 const databaseOptions = computed(() => {
   const all = Array.from(
@@ -463,7 +420,7 @@ const databaseOptions = computed(() => {
 
 const typeFilterOptions = [
   { label: '全部', value: 'all' },
-  ...[...DB_TYPES, ...KINGDEE_TYPES].map((type) => ({ label: type, value: type })),
+  ...DB_TYPES.map((type) => ({ label: type, value: type })),
 ];
 
 const filterDatabase = (input: string, option: any) =>
@@ -555,9 +512,7 @@ const openCreate = () => {
     type: 'SQL Server',
     port: '1433',
     syncMode: 'CDC',
-    pubsubType: 'SUB_TRIGGER',
     intervalSeconds: 15,
-    retentionDays: 7,
   });
   modalOpen.value = true;
 };
@@ -569,9 +524,7 @@ const openEdit = (record: ConnectionItem) => {
   resetForm({
     ...record,
     ...parseSyncOptions(record),
-    syncMode: record.syncMode || 'CDC',
-    // 历史事务复制连接统一回落为同库触发器
-    pubsubType: 'SUB_TRIGGER',
+    syncMode: 'CDC',
   });
   modalOpen.value = true;
 };
@@ -586,6 +539,7 @@ const resetDrag = () => {
 
 /** 表单直测 / 获取数据库列表共用的临时连接配置（不落库）。 */
 const draftPayload = (): Partial<ConnectionItem> => ({
+  id: editing.value?.id,
   name: form.name,
   type: form.type,
   host: form.host,
@@ -593,7 +547,6 @@ const draftPayload = (): Partial<ConnectionItem> => ({
   username: form.username,
   password: form.password,
   database: form.database,
-  configJson: form.configJson,
 });
 
 const fetchDatabases = async () => {
@@ -694,57 +647,27 @@ const submit = async () => {
     return;
   }
   const values: Record<string, any> = { ...form };
-  const { intervalSeconds, retentionDays } = values;
+  const { intervalSeconds } = values;
   delete values.intervalSeconds;
   delete values.retentionDays;
   delete values.tablePrefix;
   delete values.replicaDatabase;
   delete values.distributionDatabase;
   delete values.publicationName;
-  const isPubsub = values.syncMode === 'PUBSUB';
-  // 事务复制已下架：订阅发布一律按同库触发器保存
-  if (isPubsub) values.pubsubType = 'SUB_TRIGGER';
-  else delete values.pubsubType;
-  const syncOptions = {
-    intervalSeconds,
-    ...(isPubsub ? { retentionDays } : {}),
-  };
-  const connectionCategory = String(values.type || '').startsWith('金蝶') ? 'kingdee' : 'database';
-  const payload = { ...values, category: connectionCategory, syncOptions: JSON.stringify(syncOptions) } as Partial<ConnectionItem>;
+  delete values.pubsubType;
+  delete values.configJson;
+  values.syncMode = 'CDC';
+  const payload = {
+    ...values,
+    category: 'database',
+    syncOptions: JSON.stringify({ intervalSeconds }),
+  } as Partial<ConnectionItem>;
 
-  // 保存前强制测试所选同步方式：新建连接不通过不允许新增；已有连接才允许回退同库触发器
-  let syncResult = await runSyncTest(true);
+  // 保存前强制测试 CDC：不通过不允许新增或保存
+  const syncResult = await runSyncTest(true);
   if (!syncResult?.ok) {
-    if (editing.value && values.syncMode !== 'PUBSUB') {
-      const fallback = await new Promise<boolean>((resolve) => {
-        Modal.confirm({
-          title: '当前同步方式不可用',
-          content: `${syncResult?.message || '同步方式测试未通过'}。是否回退为「订阅发布（同库触发器）」并重新测试？`,
-          okText: '回退并测试',
-          cancelText: '取消',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      });
-      if (!fallback) {
-        message.error('同步方式测试未通过，未保存');
-        return;
-      }
-      values.syncMode = 'PUBSUB';
-      values.pubsubType = 'SUB_TRIGGER';
-      form.syncMode = 'PUBSUB';
-      form.pubsubType = 'SUB_TRIGGER';
-      payload.syncMode = 'PUBSUB';
-      payload.pubsubType = 'SUB_TRIGGER';
-      syncResult = await runSyncTest(true);
-      if (!syncResult?.ok) {
-        message.error(`回退触发器后仍不可用：${syncResult?.message || '未知原因'}`);
-        return;
-      }
-    } else {
-      message.error(`同步方式测试不通过，无法保存：${syncResult?.message || '未知原因'}`);
-      return;
-    }
+    message.error(`CDC 测试不通过，无法保存：${syncResult?.message || '未知原因'}`);
+    return;
   }
 
   submitting.value = true;

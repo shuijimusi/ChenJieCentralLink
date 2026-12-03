@@ -158,37 +158,22 @@ public class JdbcSupport {
     }
 
     /**
-     * 测试所选增量同步方式是否可用：新建连接必须通过后才能保存。
+     * 测试 CDC 增量方式是否可用：新建连接必须通过后才能保存。
      * <p>
      * CDC：要求非 Express 版；数据库未启用 CDC 时，当前账号需具备 sysadmin/db_owner 以便自动启用。
-     * 订阅发布（同库触发器）：要求 db_owner，或同时具备建表与改表权限。
      */
     public Map<String, Object> testSyncMode(DataConnectionEntity conn, String mode) {
-        String selected = SyncMode.PUBSUB.equalsIgnoreCase(mode) ? SyncMode.PUBSUB : SyncMode.CDC;
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("mode", selected);
+        result.put("mode", SyncMode.CDC);
         result.put("ok", false);
         if (conn == null || !isSqlServer(conn.getType())) {
             result.put("message", "增量同步目前仅支持 SQL Server 类型连接");
             return result;
         }
         try (Connection c = open(conn, conn.getDatabase())) {
-            if (SyncMode.PUBSUB.equalsIgnoreCase(selected)) {
-                boolean owner = queryBoolean(c, "SELECT CASE WHEN IS_MEMBER('db_owner') = 1 THEN 1 ELSE 0 END");
-                boolean canCreate = queryBoolean(c,
-                        "SELECT CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE') = 1 THEN 1 ELSE 0 END");
-                boolean canAlter = queryBoolean(c,
-                        "SELECT CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'ALTER') = 1 THEN 1 ELSE 0 END");
-                boolean ok = owner || (canCreate && canAlter);
-                result.put("ok", ok);
-                result.put("message", ok
-                        ? "订阅发布（同库触发器）可用"
-                        : "当前账号缺少建表/改表权限，无法创建变更表和触发器，请改用 CDC 或联系 DBA 授权");
-                return result;
-            }
             String edition = queryString(c, "SELECT CAST(SERVERPROPERTY('Edition') AS nvarchar(128))");
             if (edition != null && edition.toLowerCase(Locale.ROOT).contains("express")) {
-                result.put("message", "SQL Server Express 不支持 CDC，请改用订阅发布（同库触发器）");
+                result.put("message", "SQL Server Express 不支持 CDC");
                 return result;
             }
             boolean cdcEnabled = queryBoolean(c,
@@ -204,7 +189,7 @@ public class JdbcSupport {
             result.put("ok", canEnable);
             result.put("message", canEnable
                     ? "CDC 尚未启用，当前账号有权限，保存后将自动启用"
-                    : "数据库未启用 CDC，且当前账号无权限启用，请改用订阅发布（同库触发器）或联系 DBA 开启 CDC");
+                    : "数据库未启用 CDC，且当前账号无权限启用，请联系 DBA 开启 CDC");
             return result;
         } catch (Exception e) {
             result.put("message", "同步方式测试失败：" + e.getMessage());

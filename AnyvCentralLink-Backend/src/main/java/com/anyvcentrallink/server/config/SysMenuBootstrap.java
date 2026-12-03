@@ -63,11 +63,6 @@ public class SysMenuBootstrap implements ApplicationRunner {
         add(menus, paramGroup, "开放平台", "C", "/mcp-connect/platform", "ApiOutlined", 1);
         add(menus, paramGroup, "全局参数", "C", "/mcp-connect/properties", "SettingOutlined", 2);
 
-        int thirdGroup = add(menus, mcp, "第三方连接", "M", "", "SoundOutlined", 4);
-        add(menus, thirdGroup, "消息触发", "C", "/mcp-connect/triggers", "SwapOutlined", 1);
-        add(menus, thirdGroup, "机器人配置", "C", "/mcp-connect/bots", "SoundOutlined", 2);
-        add(menus, thirdGroup, "OA ETL", "C", "/mcp-connect/oa-etl", "SwapOutlined", 3);
-
         int settings = add(menus, 0, "系统管理", "M", "/settings", "SettingOutlined", 4);
         add(menus, settings, "系统概览", "C", "/settings/overview", "HomeOutlined", 1);
 
@@ -106,9 +101,10 @@ public class SysMenuBootstrap implements ApplicationRunner {
         ensureConnectNav();
         SysMenuEntity dataSpace = repo.findFirstByPath("/dataspace").orElse(null);
         if (dataSpace != null) {
-            SysMenuEntity dataCenter = findGroup("数据中心", dataSpace.getMenuId());
-            if (dataCenter != null) {
-                ensureLeaf(dataCenter.getMenuId(), "同步增量日志", "/dataspace/data-center/sync-logs", "FileTextOutlined", 4);
+            SysMenuEntity governance = findGroup("数据治理", dataSpace.getMenuId());
+            if (governance != null) {
+                ensurePlacedLeaf(governance.getMenuId(), "同步增量日志",
+                        "/dataspace/data-center/sync-logs", "FileTextOutlined", 2);
             }
         }
         SysMenuEntity settings = findGroup("系统管理", 0);
@@ -129,7 +125,7 @@ public class SysMenuBootstrap implements ApplicationRunner {
 
     /**
      * 中控连接（spec38 / spec108）：保留顶级入口，内部按分组重排 ——
-     * MCP管理四页置首 → 连接器 → 参数管理（开放平台 + 全局参数）→ 第三方连接（消息触发 / 机器人配置 / OA ETL）。
+     * MCP管理四页置首 → 连接器 → 参数管理（开放平台 + 全局参数）。
      * 根下不再挂裸叶子，左侧原本自动生成的「中控连接」分组因此取消。
      */
     private void ensureConnectNav() {
@@ -168,12 +164,6 @@ public class SysMenuBootstrap implements ApplicationRunner {
         int paramGroup = ensureGroup(rootId, "参数管理", "SettingOutlined", 3);
         ensurePlacedLeaf(paramGroup, "开放平台", "/mcp-connect/platform", "ApiOutlined", 1);
         ensurePlacedLeaf(paramGroup, "全局参数", "/mcp-connect/properties", "SettingOutlined", 2);
-
-        // spec108：消息与机器人改名为第三方连接，并接收 OA ETL
-        int thirdGroup = ensureRenamedGroup(rootId, "消息与机器人", "第三方连接", "SoundOutlined", 4);
-        ensurePlacedLeaf(thirdGroup, "消息触发", "/mcp-connect/triggers", "SwapOutlined", 1);
-        ensurePlacedLeaf(thirdGroup, "机器人配置", "/mcp-connect/bots", "SoundOutlined", 2);
-        ensurePlacedLeaf(thirdGroup, "OA ETL", "/mcp-connect/oa-etl", "SwapOutlined", 3);
     }
 
     /** 叶子不存在则新建，已存在则移动到指定分组并设定顺序。 */
@@ -279,7 +269,7 @@ public class SysMenuBootstrap implements ApplicationRunner {
                 "/settings/ai-models", "/settings/skills", "/settings/connectors", "/settings/digital-employees",
                 "/settings/portal-manage", "/settings/publish").forEach(path ->
                 repo.findFirstByPath(path).ifPresent(menu -> repo.deleteById(menu.getMenuId())));
-        List.of("企业门户", "AI资产", "门户与发布").forEach(this::removeMenuGroup);
+        List.of("企业门户", "AI资产", "门户与发布", "第三方连接", "消息与机器人").forEach(this::removeMenuGroup);
     }
 
     /** 连同子菜单一起删除分组（忽略名称中的空格差异）。 */

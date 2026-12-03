@@ -299,7 +299,7 @@ public class DataSourceController {
         return existing;
     }
 
-    /** 按连接上配置的同步方式启用增量订阅（CDC / 触发器订阅 / 事务复制）。 */
+    /** 按 CDC 启用增量订阅。 */
     @PostMapping("/{id}/subscription/enable")
     public DataSourceTableEntity enableSubscription(@PathVariable String id) {
         return subscriptionSyncService.enable(find(id));

@@ -916,7 +916,18 @@ const treeData = computed<any[]>(() => {
           children: children.length ? children : undefined,
         };
       });
-  return [{ key: 'all', title: '全部自建数据', type: 'root', children: convert(folderTree.value) }];
+  // 根目录（folder 为空）的表也要挂在「全部自建数据」下，否则新增后左侧看不到
+  const rootTables = (tablesByFolder.value.get('') ?? [])
+    .filter((table) => matches(table.name))
+    .map((table) => ({
+      key: `table:${table.id}`,
+      title: table.name,
+      isLeaf: true,
+      type: 'table',
+      tableId: table.id,
+      subtitle: '全部自建数据',
+    }));
+  return [{ key: 'all', title: '全部自建数据', type: 'root', children: [...rootTables, ...convert(folderTree.value)] }];
 });
 
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */

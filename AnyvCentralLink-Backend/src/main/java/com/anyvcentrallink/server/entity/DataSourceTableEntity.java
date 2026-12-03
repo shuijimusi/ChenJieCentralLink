@@ -75,7 +75,7 @@ public class DataSourceTableEntity {
 
     private String watermark;
 
-    /** 订阅发布运行状态（JSON）：变更表/游标、副本库、发布名、采集时间等。 */
+    /** 增量同步运行状态（JSON）：采集时间等。 */
     @Column(name = "sync_state", columnDefinition = "NVARCHAR(MAX)")
     private String syncState;
 

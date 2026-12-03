@@ -33,7 +33,6 @@ const SyncLogPage = () => import('../pages/DataCenter/SyncLogPage.vue');
 const AppPublishManagePage = () => import('../pages/AppPublish/AppPublishManagePage.vue');
 const AppDownloadManagePage = () => import('../pages/AppPublish/AppDownloadManagePage.vue');
 const McpManagePage = () => import('../pages/Mcp/McpManagePage.vue');
-const ConnectModulePage = () => import('../pages/McpConnect/ConnectModulePage.vue');
 const ConnectBridgePage = () => import('../csharp/views/connect/bridge/index.vue');
 const ConnectBridgeConfigPage = () => import('../csharp/views/connect/bridge/config.vue');
 const ConnectBridgeSqlConfigPage = () => import('../csharp/views/connect/bridge/sqlConfig.vue');
@@ -49,7 +48,6 @@ const ConnectStreamPage = () => import('../csharp/views/connect/stream/index.vue
 const ConnectStreamConfigPage = () => import('../csharp/views/connect/stream/config.vue');
 const ConnectPropertiesPage = () => import('../csharp/views/connect/globalProperties/index.vue');
 const ConnectPlatformPage = () => import('../csharp/views/connect/platform/index.vue');
-const ConnectOaEtlPage = () => import('../csharp/views/connect/oaEtl/index.vue');
 
 /**
  * 路由与 React 版 App.tsx 一一对应（spec50：只换技术栈，不改路由与页面样式）。
@@ -98,10 +96,7 @@ const children: RouteRecordRaw[] = [
   { path: 'mcp-connect/streamConfig', component: ConnectStreamConfigPage },
   { path: 'mcp-connect/properties', component: ConnectPropertiesPage },
   { path: 'mcp-connect/platform', component: ConnectPlatformPage },
-  { path: 'mcp-connect/oa-etl', component: ConnectOaEtlPage },
   { path: 'mcp-connect/dict', redirect: '/settings/dicts' },
-  { path: 'mcp-connect/triggers', component: ConnectModulePage },
-  { path: 'mcp-connect/bots', component: ConnectModulePage },
 
   { path: 'mcp-manage', redirect: '/mcp-manage/tools' },
   { path: 'mcp-manage/tools', component: McpManagePage },

@@ -32,19 +32,23 @@ public class DataConnectionEntity {
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private String password;
 
+    /** 前端展示用：已保存密码时返回 ......，不返回明文。 */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public String getPasswordMask() {
+        return password == null || password.isBlank() ? "" : "......";
+    }
+
     /** database：数据库连接；kingdee：金蝶等第三方应用连接。 */
     private String category;
 
+    /** 扩展配置已从界面移除，仅保留字段兼容历史数据，不再回传前端。 */
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     @Column(name = "config_json", columnDefinition = "NVARCHAR(MAX)")
     private String configJson;
 
-    /** 增量同步方式：CDC / PUBSUB（订阅发布）。 */
+    /** 增量同步方式：CDC。 */
     @Column(name = "sync_mode")
     private String syncMode;
-
-    /** 订阅发布的具体实现：SUB_TRIGGER / SUB_REPLICATION。 */
-    @Column(name = "pubsub_type")
-    private String pubsubType;
 
     /** 同步配置（JSON）：采集间隔、变更表保留天数、副本库名、增量字段等。 */
     @Column(name = "sync_options", columnDefinition = "NVARCHAR(MAX)")
