@@ -2665,6 +2665,12 @@
   color: #1a1a1a !important;
 }
 
+/* spec121：右侧固定预留操作区，文字不压到按钮，悬停只显隐、不产生布局跳动 */
+.lp-treeNode {
+  box-sizing: border-box;
+  padding-right: 52px;
+}
+
 /* spec81/spec83：行操作固定贴在行最右侧（上下对齐），不占名称宽度，无白底 */
 .lp-treeActions {
   position: absolute;

@@ -103,7 +103,7 @@ public class DataSourceController {
                     ? item.getTableName() : item.getDisplayName();
             if (connectionName != null && !connectionName.isBlank() && base != null
                     && !base.startsWith(connectionName)) {
-                base = connectionName + base;
+                base = connectionName + " · " + base;
             }
             item.setAliasName(base);
         }
@@ -222,9 +222,8 @@ public class DataSourceController {
         if (body.getDisplayName() == null || body.getDisplayName().isBlank()) {
             body.setDisplayName(table);
         }
-        if (body.getFolder() == null || body.getFolder().isBlank()) {
-            body.setFolder(database);
-        }
+        // 默认放在数据库根目录，不再自动生成与库同名的文件夹
+        body.setFolder(body.getFolder() == null ? "" : body.getFolder().trim());
         body.setPklPath(pklService.relative(
                 pklService.resolveForFolder(database, table, body.getFolder())));
         try {

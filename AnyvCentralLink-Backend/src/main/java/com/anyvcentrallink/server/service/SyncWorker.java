@@ -1,5 +1,6 @@
 package com.anyvcentrallink.server.service;
 
+import com.anyvcentrallink.server.common.TimeUtil;
 import com.anyvcentrallink.server.entity.DataSourceTableEntity;
 import com.anyvcentrallink.server.repository.DataSourceTableRepository;
 import jakarta.annotation.PostConstruct;
@@ -61,6 +62,12 @@ public class SyncWorker {
     public void recoverInterruptedSync() {
         int count = 0;
         for (DataSourceTableEntity table : tableRepository.findAll()) {
+            // 历史版本把数据表默认放进了“与库同名”的文件夹，启动时迁回数据库根目录
+            if (table.getDatabaseName() != null && table.getDatabaseName().equals(table.getFolder())) {
+                table.setFolder("");
+                table.setUpdatedAt(TimeUtil.now());
+                tableRepository.save(table);
+            }
             String status = table.getSyncStatus();
             if ("pending".equals(status) || "running".equals(status)) {
                 lightMq.publish(table.getId(), "FULL");

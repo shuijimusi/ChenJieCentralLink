@@ -137,9 +137,9 @@
                             <template #icon><TableOutlined style="font-size: 16px" /></template>
                             数据字典
                           </a-menu-item>
-                          <a-menu-item key="delete" danger>
-                            <template #icon><DeleteOutlined style="font-size: 16px" /></template>
-                            删除
+                          <a-menu-item key="move">
+                            <template #icon><FolderFilled style="font-size: 16px" /></template>
+                            移动到
                           </a-menu-item>
                         </template>
                         <template v-else>
@@ -199,7 +199,7 @@
             <div class="lp-rightHeaderRight">
               <a-button @click="detailTable = null">返回列表</a-button>
               <a-button @click="openDictionary(detailTable)">数据字典</a-button>
-              <a-button danger @click="removeRow(detailTable)">删除</a-button>
+              <a-button @click="openMove(detailTable)">移动到</a-button>
             </div>
           </div>
           <a-tabs class="lp-previewTabs" :active-key="detailTab" @change="(key) => (detailTab = String(key))">
@@ -418,6 +418,21 @@
           </div>
         </section>
       </div>
+    </a-modal>
+
+    <!-- 移动到文件夹 -->
+    <a-modal
+      title="移动数据表"
+      :open="moveOpen"
+      ok-text="移动"
+      cancel-text="取消"
+      :width="520"
+      @cancel="moveOpen = false"
+      @ok="submitMove"
+    >
+      <div class="moveHint">数据表：{{ moveTarget?.databaseName }}.{{ moveTarget?.tableName }}</div>
+      <a-select v-model:value="moveFolder" style="width: 100%" :options="moveOptions" />
+      <div class="moveTip">仅支持在同一数据库范围内移动到已有文件夹或根目录。</div>
     </a-modal>
 
     <!-- 数据字典 -->
@@ -1372,7 +1387,7 @@ const onTreeMenu = (info: any, node: any) => {
     if (!row) return;
     if (info.key === 'preview') void openPreview(row);
     else if (info.key === 'dict') void openDictionary(row);
-    else if (info.key === 'delete') removeRow(row);
+    else if (info.key === 'move') openMove(row);
     return;
   }
   const connectionId = String(node.connectionId ?? '');
@@ -1695,6 +1710,44 @@ const openJobs = async (row: DataSourceTable) => {
   }
 };
 
+/* ------------------------------ 移动到文件夹 ------------------------------ */
+
+const moveOpen = ref(false);
+const moveTarget = ref<DataSourceTable | null>(null);
+const moveFolder = ref('');
+
+const moveOptions = computed(() => {
+  const connId = moveTarget.value?.connectionId || '';
+  const paths = Array.from(folderPathsByConnection.value.get(connId) || []).sort();
+  return [
+    { label: '数据库根目录', value: '' },
+    ...paths.map((path) => ({ label: path, value: path })),
+  ];
+});
+
+const openMove = (row: DataSourceTable) => {
+  moveTarget.value = row;
+  moveFolder.value = row.folder || '';
+  moveOpen.value = true;
+};
+
+const submitMove = async () => {
+  const row = moveTarget.value;
+  if (!row) return;
+  if ((row.folder || '') === moveFolder.value) {
+    moveOpen.value = false;
+    return;
+  }
+  try {
+    await dataSourceApi.update(row.id, { folder: moveFolder.value });
+    message.success('已移动');
+    moveOpen.value = false;
+    await Promise.all([loadRows(), loadTree()]);
+  } catch (error) {
+    message.error(`移动失败：${(error as Error).message}`);
+  }
+};
+
 const runAction = async (action: () => Promise<unknown>, text: string) => {
   try {
     await action();
@@ -1727,24 +1780,14 @@ const moreMenu = (row: DataSourceTable) =>
     {
       onClick: ({ key, domEvent }: any) => {
         domEvent?.stopPropagation?.();
-        if (key === 'full') void runAction(() => dataSourceApi.sync(row.id), '已提交全量同步');
-        if (key === 'incr') void runAction(() => dataSourceApi.incremental(row.id), '已提交增量同步');
-        if (key === 'sub-on') void runAction(() => dataSourceApi.enableSubscription(row.id), '已启用增量订阅');
-        if (key === 'sub-off') void runAction(() => dataSourceApi.disableSubscription(row.id), '已关闭增量订阅');
+        if (key === 'move') openMove(row);
         if (key === 'jobs') void openJobs(row);
-        if (key === 'delete') removeRow(row);
       },
     },
-    () => [
-      h(MenuItem, { key: 'full' }, () => '立即全量同步'),
-      h(MenuItem, { key: 'incr' }, () => '执行一次增量'),
-      subscriptionEnabled(row)
-        ? h(MenuItem, { key: 'sub-off' }, () => '关闭增量订阅')
-        : h(MenuItem, { key: 'sub-on' }, () => '启用增量订阅'),
+    { default: () => [
+      h(MenuItem, { key: 'move' }, () => '移动到'),
       h(MenuItem, { key: 'jobs' }, () => '同步记录'),
-      h(MenuDivider),
-      h(MenuItem, { key: 'delete', danger: true }, () => '删除数据表'),
-    ],
+    ] },
   );
 
 const columns: any[] = [
@@ -1758,7 +1801,6 @@ const columns: any[] = [
       return h('span', { style: 'display:inline-flex;align-items:center;gap:8px;min-width:0' }, [
         h(TableOutlined, { style: 'color:#247fff' }),
         h('span', { class: 'lp-tableName', onClick: () => openPreview(record), title: label }, label),
-        h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.tableName),
       ]);
     },
   },
@@ -1830,7 +1872,7 @@ const columns: any[] = [
         h('span', { class: 'lp-opDivider' }),
         h(
           Dropdown,
-          { trigger: ['click'], overlay: () => moreMenu(row) },
+          { trigger: ['click'], overlay: moreMenu(row) },
           () => h('span', { class: 'lp-link' }, [h(MoreOutlined), ' 更多']),
         ),
       ]);
@@ -2109,5 +2151,17 @@ void openPermissions;
   justify-content: flex-end;
   padding: 10px 0 14px;
   border-top: 1px solid #f5f5f5;
+}
+
+.moveHint {
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.75);
+}
+
+.moveTip {
+  margin-top: 8px;
+  font-size: 12px;
+  color: rgba(26, 26, 26, 0.45);
 }
 </style>
