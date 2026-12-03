@@ -45,6 +45,26 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 1200,
+    rollupOptions: {
+      output: {
+        // spec110：把体积大、变更少的第三方库拆成独立 chunk，首屏只下载用得上的部分
+        manualChunks: {
+          vue: ['vue', 'vue-router', 'pinia', '@vueuse/core'],
+          antd: ['ant-design-vue', '@ant-design/icons-vue'],
+          element: ['element-plus', '@element-plus/icons-vue'],
+          echarts: ['echarts'],
+          flow: ['@antv/x6'],
+          editor: [
+            'md-editor-v3',
+            '@vueup/vue-quill',
+            'codemirror',
+            '@codemirror/state',
+            '@codemirror/view',
+            '@codemirror/lang-javascript',
+          ],
+        },
+      },
+    },
   },
 });

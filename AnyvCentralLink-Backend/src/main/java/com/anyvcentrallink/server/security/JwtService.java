@@ -1,6 +1,5 @@
 package com.anyvcentrallink.server.security;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Mac;
@@ -18,12 +17,58 @@ public class JwtService {
     private static final String HEADER = base64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
     private static final long EXPIRE_SECONDS = 7L * 24 * 3600;
 
-    @Value("${app.jwt.secret:AnyvCentralLink-2026-Jwt-Secret-Key-Change-Me}")
-    private String secret;
+    /**
+     * spec110：签名密钥不再硬编码。
+     * 优先取系统属性 app.jwt.secret 或环境变量 APP_JWT_SECRET；都没有时随机生成一份，
+     * 并持久化到 {@code data/jwt-secret.key}（重启后旧登录态依然有效，也不会进版本库）。
+     */
+    private volatile String secret;
+
+    @jakarta.annotation.PostConstruct
+    void initSecret() {
+        this.secret = resolveSecret();
+    }
+
+    private String resolveSecret() {
+        String configured = System.getProperty("app.jwt.secret");
+        if (configured == null || configured.isBlank()) {
+            configured = System.getenv("APP_JWT_SECRET");
+        }
+        if (configured != null && !configured.isBlank()) {
+            return configured.trim();
+        }
+        try {
+            java.nio.file.Path dir = java.nio.file.Paths.get(System.getProperty("user.dir"), "data");
+            java.nio.file.Path file = dir.resolve("jwt-secret.key");
+            if (java.nio.file.Files.exists(file)) {
+                String value = java.nio.file.Files.readString(file, StandardCharsets.UTF_8).trim();
+                if (!value.isBlank()) {
+                    return value;
+                }
+            }
+            java.nio.file.Files.createDirectories(dir);
+            byte[] random = new byte[48];
+            java.security.SecureRandom.getInstanceStrong().nextBytes(random);
+            String generated = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+            java.nio.file.Files.writeString(file, generated, StandardCharsets.UTF_8);
+            return generated;
+        } catch (Exception ex) {
+            // 落盘失败时退回进程级随机密钥（重启后需要重新登录）
+            return java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID();
+        }
+    }
 
     public String create(String username) {
+        return create(username, EXPIRE_SECONDS);
+    }
+
+    /**
+     * spec110/S462：运行时身份（ApiKey 换取）用更短的有效期，
+     * 避免外部集成长期持有一份平台会话令牌。
+     */
+    public String create(String username, long expireSeconds) {
         long now = System.currentTimeMillis() / 1000;
-        String payload = "{\"sub\":\"" + escape(username) + "\",\"iat\":" + now + ",\"exp\":" + (now + EXPIRE_SECONDS) + "}";
+        String payload = "{\"sub\":\"" + escape(username) + "\",\"iat\":" + now + ",\"exp\":" + (now + expireSeconds) + "}";
         String body = HEADER + "." + base64Url(payload.getBytes(StandardCharsets.UTF_8));
         return body + "." + sign(body);
     }

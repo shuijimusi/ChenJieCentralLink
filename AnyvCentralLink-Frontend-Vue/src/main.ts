@@ -15,15 +15,17 @@ import './styles/live-pages.css';
 import App from './App.vue';
 import router from './router';
 import { applyTheme } from './theme';
+import { ensureRuntimeToken, runtimeUserName } from './runtimeToken';
 
 applyTheme();
 
-// 平台通过 URL 参数传入用户身份，视为已认证并留存登录态（与 React 版一致）
-const userName = new URLSearchParams(window.location.search).get('UserName');
-if (userName) {
-  localStorage.setItem('anyvcentrallink-userName', userName);
-  localStorage.setItem('anyvcentrallink-token', userName);
-  localStorage.setItem('ZR-Token', userName);
+// 平台通过 URL 参数传入用户身份（智能体 / 外部嵌入场景）。
+// spec110/S462：不再把用户名明文当登录态，改为用 ApiKey 换一份签名 JWT；
+// 换不到（缺 ApiKey / 兼容开关未开）时按未登录处理，走登录页。
+const runtimeUser = runtimeUserName();
+if (runtimeUser) {
+  localStorage.setItem('anyvcentrallink-userName', runtimeUser);
+  void ensureRuntimeToken();
 }
 
 const app = createApp(App);

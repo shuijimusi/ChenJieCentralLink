@@ -58,14 +58,16 @@
 
 <script setup lang="ts">
 import { ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { message } from 'ant-design-vue';
 import { LockOutlined, UserOutlined } from '@ant-design/icons-vue';
 import { authApi } from '../api';
+import { setToken } from '@ruoyi/utils/auth';
 import SettingsPopover from '../components/SettingsPopover.vue';
 import '../styles/login-lite.css';
 
 const router = useRouter();
+const route = useRoute();
 const loading = ref(false);
 const username = ref('');
 const password = ref('');
@@ -92,7 +94,8 @@ const submit = async () => {
     const result = await authApi.login({ username: name, password: password.value });
     localStorage.setItem('anyvcentrallink-token', result.token);
     localStorage.setItem('anyvcentrallink-userName', result.user.username);
-    localStorage.setItem('ZR-Token', result.token);
+    // spec110：若依 / C# 请求层读 Cookie Admin-Token，这里同步一份同一枚签名 JWT
+    setToken(result.token);
     message.success(`欢迎，${result.user.realname || result.user.username}`);
     router.replace('/');
   } catch (error) {
@@ -101,4 +104,9 @@ const submit = async () => {
     loading.value = false;
   }
 };
+
+// spec110/S462：URL 带 UserName 直连平台但换不到令牌（缺 ApiKey）时给出提示
+if (route.query.runtime === '1') {
+  message.warning('运行时直连未建立登录态：链接需带 ApiKey 参数，或请直接登录');
+}
 </script>

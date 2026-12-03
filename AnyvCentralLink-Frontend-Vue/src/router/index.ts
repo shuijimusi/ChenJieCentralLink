@@ -1,48 +1,54 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router';
 import AppShell from '../layout/AppShell.vue';
 import LoginPage from '../pages/LoginPage.vue';
-import LegacyEmbedPage from '../pages/LegacyEmbedPage.vue';
 import MigratingPage from '../pages/MigratingPage.vue';
-import OverviewPage from '../pages/Settings/OverviewPage.vue';
-import ConfigsPage from '../pages/Settings/ConfigsPage.vue';
-import NoticesPage from '../pages/Settings/NoticesPage.vue';
-import JobsPage from '../pages/Settings/JobsPage.vue';
-import MenusPage from '../pages/Settings/MenusPage.vue';
-import DictsPage from '../pages/Settings/DictsPage.vue';
-import CodegenPage from '../pages/Settings/CodegenPage.vue';
-import LoginLogsPage from '../pages/Settings/LoginLogsPage.vue';
-import AuditLogsPage from '../pages/Settings/AuditLogsPage.vue';
-import OnlineUsersPage from '../pages/Settings/OnlineUsersPage.vue';
-import RecycleBinPage from '../pages/Settings/RecycleBinPage.vue';
-import RunsPage from '../pages/Smds/RunsPage.vue';
-import UsersPage from '../pages/Settings/UsersPage.vue';
-import PermissionsPage from '../pages/Settings/PermissionsPage.vue';
-import OrganizationPage from '../pages/Settings/OrganizationPage.vue';
-import DataConnectionsPage from '../pages/Settings/DataConnectionsPage.vue';
-import EnterpriseDataPage from '../pages/DataCenter/EnterpriseDataPage.vue';
-import SourceDataPage from '../pages/DataCenter/SourceDataPage.vue';
-import CustomDataPage from '../pages/DataCenter/CustomDataPage.vue';
-import AppPublishManagePage from '../pages/AppPublish/AppPublishManagePage.vue';
-import AppDownloadManagePage from '../pages/AppPublish/AppDownloadManagePage.vue';
-import McpManagePage from '../pages/Mcp/McpManagePage.vue';
-import ConnectModulePage from '../pages/McpConnect/ConnectModulePage.vue';
-import ConnectBridgePage from '../csharp/views/connect/bridge/index.vue';
-import ConnectBridgeConfigPage from '../csharp/views/connect/bridge/config.vue';
-import ConnectBridgeSqlConfigPage from '../csharp/views/connect/bridge/sqlConfig.vue';
-import ConnectMcpConfigPage from '../csharp/views/connect/bridge/mcpConfig.vue';
-import ConnectKingdeeSdkConfigPage from '../csharp/views/connect/bridge/kingdeeSDKConfig.vue';
-import ConnectScriptConfigPage from '../csharp/views/connect/bridge/scriptConfig.vue';
-import ConnectBridgeStreamConfigPage from '../csharp/views/connect/bridge/streamConfig.vue';
-import ConnectSqlConnectionPage from '../csharp/views/connect/sqlConnection/index.vue';
-import ConnectJobsPage from '../csharp/views/connect/jobs/index.vue';
-import ConnectJobConfigPage from '../csharp/views/connect/jobs/config.vue';
-import ConnectJobSqlConfigPage from '../csharp/views/connect/jobs/sqlConfig.vue';
-import ConnectStreamPage from '../csharp/views/connect/stream/index.vue';
-import ConnectStreamConfigPage from '../csharp/views/connect/stream/config.vue';
-import ConnectPropertiesPage from '../csharp/views/connect/globalProperties/index.vue';
-import ConnectPlatformPage from '../csharp/views/connect/platform/index.vue';
-import ConnectOaEtlPage from '../csharp/views/connect/oaEtl/index.vue';
 import { ruoyiRoutes } from '../ruoyi/routes';
+import { ensureRuntimeToken, runtimeUserName } from '../runtimeToken';
+
+/**
+ * spec110：页面全部按需加载。
+ * 之前 43 个页面静态 import 打进同一个 chunk，首屏要下载 5MB 的 JS；
+ * 改成动态 import 后，首屏只加载框架 + 当前页面，其余页面用到时再拉。
+ */
+const OverviewPage = () => import('../pages/Settings/OverviewPage.vue');
+const ConfigsPage = () => import('../pages/Settings/ConfigsPage.vue');
+const NoticesPage = () => import('../pages/Settings/NoticesPage.vue');
+const JobsPage = () => import('../pages/Settings/JobsPage.vue');
+const MenusPage = () => import('../pages/Settings/MenusPage.vue');
+const DictsPage = () => import('../pages/Settings/DictsPage.vue');
+const CodegenPage = () => import('../pages/Settings/CodegenPage.vue');
+const LoginLogsPage = () => import('../pages/Settings/LoginLogsPage.vue');
+const AuditLogsPage = () => import('../pages/Settings/AuditLogsPage.vue');
+const OnlineUsersPage = () => import('../pages/Settings/OnlineUsersPage.vue');
+const RecycleBinPage = () => import('../pages/Settings/RecycleBinPage.vue');
+const RunsPage = () => import('../pages/Smds/RunsPage.vue');
+const UsersPage = () => import('../pages/Settings/UsersPage.vue');
+const PermissionsPage = () => import('../pages/Settings/PermissionsPage.vue');
+const OrganizationPage = () => import('../pages/Settings/OrganizationPage.vue');
+const DataConnectionsPage = () => import('../pages/Settings/DataConnectionsPage.vue');
+const EnterpriseDataPage = () => import('../pages/DataCenter/EnterpriseDataPage.vue');
+const SourceDataPage = () => import('../pages/DataCenter/SourceDataPage.vue');
+const CustomDataPage = () => import('../pages/DataCenter/CustomDataPage.vue');
+const AppPublishManagePage = () => import('../pages/AppPublish/AppPublishManagePage.vue');
+const AppDownloadManagePage = () => import('../pages/AppPublish/AppDownloadManagePage.vue');
+const McpManagePage = () => import('../pages/Mcp/McpManagePage.vue');
+const ConnectModulePage = () => import('../pages/McpConnect/ConnectModulePage.vue');
+const ConnectBridgePage = () => import('../csharp/views/connect/bridge/index.vue');
+const ConnectBridgeConfigPage = () => import('../csharp/views/connect/bridge/config.vue');
+const ConnectBridgeSqlConfigPage = () => import('../csharp/views/connect/bridge/sqlConfig.vue');
+const ConnectMcpConfigPage = () => import('../csharp/views/connect/bridge/mcpConfig.vue');
+const ConnectKingdeeSdkConfigPage = () => import('../csharp/views/connect/bridge/kingdeeSDKConfig.vue');
+const ConnectScriptConfigPage = () => import('../csharp/views/connect/bridge/scriptConfig.vue');
+const ConnectBridgeStreamConfigPage = () => import('../csharp/views/connect/bridge/streamConfig.vue');
+const ConnectSqlConnectionPage = () => import('../csharp/views/connect/sqlConnection/index.vue');
+const ConnectJobsPage = () => import('../csharp/views/connect/jobs/index.vue');
+const ConnectJobConfigPage = () => import('../csharp/views/connect/jobs/config.vue');
+const ConnectJobSqlConfigPage = () => import('../csharp/views/connect/jobs/sqlConfig.vue');
+const ConnectStreamPage = () => import('../csharp/views/connect/stream/index.vue');
+const ConnectStreamConfigPage = () => import('../csharp/views/connect/stream/config.vue');
+const ConnectPropertiesPage = () => import('../csharp/views/connect/globalProperties/index.vue');
+const ConnectPlatformPage = () => import('../csharp/views/connect/platform/index.vue');
+const ConnectOaEtlPage = () => import('../csharp/views/connect/oaEtl/index.vue');
 
 /**
  * 路由与 React 版 App.tsx 一一对应（spec50：只换技术栈，不改路由与页面样式）。
@@ -144,11 +150,17 @@ const router = createRouter({
 });
 
 /** 登录守卫：与 React 版 RequireAuth 一致，没有 token 一律回登录页。 */
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   if (to.meta.public) return true;
+  // spec110/S462：URL 带 UserName 直连平台时，先用 ApiKey 换一份签名 JWT
+  if (!localStorage.getItem('anyvcentrallink-token') && runtimeUserName()) {
+    await ensureRuntimeToken();
+  }
   const token = localStorage.getItem('anyvcentrallink-token');
   if (!token) {
-    return { path: '/login', query: { from: to.fullPath } };
+    const query: Record<string, string> = { from: to.fullPath };
+    if (runtimeUserName()) query.runtime = '1';
+    return { path: '/login', query };
   }
   return true;
 });

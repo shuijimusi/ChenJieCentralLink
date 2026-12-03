@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { ElMessage } from 'element-plus';
+import { getToken } from '@csharp/utils/auth';
 
 /**
  * C# 沃维平台页面的请求兼容层。
@@ -15,8 +16,27 @@ service.interceptors.request.use((config) => {
   if (config.url && !/^[a-z][a-z\d+\-.]*:/i.test(config.url) && !config.url.startsWith('/')) {
     config.url = '/' + config.url;
   }
+  // spec110：/connect/** 等遗留接口已改为要求签名 JWT，这里带上平台登录态。
+  // 只发给同源地址，避免把令牌带到第三方域名。
+  const token = getToken();
+  if (token && isSameOrigin(config.url)) {
+    config.headers = config.headers || {};
+    config.headers.Authorization = 'Bearer ' + token;
+  }
   return config;
 });
+
+/** 同源判断：相对地址或与当前页面同协议同主机。 */
+function isSameOrigin(url) {
+  if (!url) return true;
+  if (url.startsWith('/')) return true;
+  try {
+    const target = new URL(url, window.location.origin);
+    return target.origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
 
 service.interceptors.response.use(
   (res) => {
