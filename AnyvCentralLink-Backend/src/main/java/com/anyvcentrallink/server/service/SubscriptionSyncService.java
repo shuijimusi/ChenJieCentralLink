@@ -187,11 +187,28 @@ public class SubscriptionSyncService {
         if (isEnabled(entity)) {
             return;
         }
+        String mode = resolveMode(entity);
         try {
             enable(entity);
             log.info("数据源表 {}.{} 已启用 {}", entity.getDatabaseName(), entity.getTableName(),
                     SyncMode.label(resolveMode(entity)));
         } catch (Exception e) {
+            // 源库未启用 CDC / 当前账号无权限时，自动回退到同库触发器，保证增量能自动开启
+            if (SyncMode.CDC.equals(mode)) {
+                try {
+                    entity.setSyncMode(SyncMode.SUB_TRIGGER);
+                    entity.setUpdatedAt(TimeUtil.now());
+                    enable(entity);
+                    log.info("数据源表 {}.{} 的 CDC 不可用，已自动切换为「{}」",
+                            entity.getDatabaseName(), entity.getTableName(), SyncMode.label(SyncMode.SUB_TRIGGER));
+                    return;
+                } catch (Exception fallback) {
+                    log.info("数据源表 {}.{} 自动启用增量失败（CDC 与触发器均不可用）: {}；CDC 原因: {}",
+                            entity.getDatabaseName(), entity.getTableName(),
+                            rootMessage(fallback), rootMessage(e));
+                    return;
+                }
+            }
             log.info("数据源表 {}.{} 自动启用增量失败: {}", entity.getDatabaseName(), entity.getTableName(), rootMessage(e));
         }
     }

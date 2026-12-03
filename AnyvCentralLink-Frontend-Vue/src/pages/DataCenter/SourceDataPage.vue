@@ -340,65 +340,84 @@
       </div>
     </div>
 
-    <!-- 新建数据表 -->
+    <!-- 新建数据表（整页多选） -->
     <a-modal
-      :title="selectedConnection ? `新建数据表 · ${selectedConnection.name}` : '新建数据表'"
       :open="createOpen"
-      :confirm-loading="creating"
-      ok-text="创建并全量同步"
-      cancel-text="取消"
-      :width="560"
+      :footer="null"
+      :width="'92vw'"
+      :closable="false"
+      wrap-class-name="source-create-dialog"
       @cancel="createOpen = false"
-      @ok="submitCreate"
     >
-      <a-form ref="createFormRef" :model="createForm" layout="vertical" style="margin-top: 12px">
-        <a-form-item label="数据库连接">
-          <span>{{ selectedConnection?.name || '未选择' }}</span>
-          <span style="margin-left: 8px; color: rgba(26, 26, 26, 0.45); font-size: 12px">
-            数据库 {{ selectedDatabase || '-' }}，跟随左侧选中的连接
-          </span>
-        </a-form-item>
-        <a-form-item v-if="createConnection" label="增量同步方式">
-          <span>
-            <a-tag :color="createSyncMode === 'CDC' ? 'processing' : 'purple'">
-              {{ SYNC_MODE_LABEL[createSyncMode] || createSyncMode }}
-            </a-tag>
-            <span style="margin-left: 8px; color: rgba(26, 26, 26, 0.5); font-size: 12px">
-              跟随数据库连接配置，可在「数据库连接」中切换 CDC / 订阅发布
-            </span>
-          </span>
-        </a-form-item>
-        <a-form-item
-          name="tableName"
-          label="源表（表名、字段名保留源库原名）"
-          :rules="[{ required: true, message: '请选择源表' }]"
-        >
-          <a-select
-            v-model:value="createForm.tableName"
-            show-search
-            :loading="sourceLoading"
-            :placeholder="sourceLoading ? '正在读取源库表…' : '请选择需要接入的源表'"
-            option-filter-prop="label"
-            :options="sourceTableOptions"
-            @change="onSourceTableChange"
-          >
-            <template #option="option">
-              <span :class="['srcTableOption', option.added ? 'is-added' : '']">{{ option.label }}</span>
+      <div class="scHeader">
+        <span class="scTitle">新建数据库表</span>
+        <div class="scHeaderRight">
+          <span class="scSelected">已选择 {{ selectedCount }} 张表</span>
+          <a-button @click="createOpen = false">取消</a-button>
+          <a-button type="primary" :loading="creating" @click="submitCreate">确定</a-button>
+        </div>
+      </div>
+      <div class="scBody">
+        <aside class="scSide">
+          <div class="scSideTitle">选择数据连接</div>
+          <div class="scConnList">
+            <div
+              v-for="conn in connectionNodes"
+              :key="conn.id"
+              :class="['scConnItem', conn.id === createForm.connectionId ? 'is-active' : '']"
+              @click="selectCreateConnection(conn.id)"
+            >
+              {{ conn.name }}
+            </div>
+          </div>
+          <div v-if="createConnection" class="scConnMeta">
+            数据库 {{ createConnection.database || '-' }}<br />
+            增量方式 {{ SYNC_MODE_LABEL[createSyncMode] || createSyncMode }}
+          </div>
+        </aside>
+        <section class="scMain">
+          <div class="scToolbar">
+            <span class="scMainTitle">选择数据表</span>
+            <div class="scSearch">
+              <ReloadOutlined class="scRefresh" title="重新读取" @click="reloadSourceTables" />
+              <a-input v-model:value="createKeyword" placeholder="搜索表名" allow-clear>
+                <template #prefix><SearchOutlined /></template>
+              </a-input>
+            </div>
+          </div>
+          <div class="scChips">
+            <div v-if="sourceLoading" class="scEmpty">正在读取源库表…</div>
+            <div v-else-if="sourceError" class="scEmpty is-error">
+              读取源库表失败：{{ sourceError }}
+              <a class="lp-link" style="margin-left: 6px" @click="reloadSourceTables">重试</a>
+            </div>
+            <div v-else-if="!filteredSourceTables.length" class="scEmpty">没有匹配的表</div>
+            <template v-else>
+              <button
+                v-for="item in pagedSourceTables"
+                :key="item.value"
+                type="button"
+                :class="['scChip', item.added ? 'is-added' : item.selected ? 'is-selected' : '']"
+                :disabled="item.added"
+                :title="item.added ? '已接入数据源数据' : item.label"
+                @click="toggleSourceTable(item)"
+              >
+                <TableOutlined class="scChipIcon" />
+                <span>{{ item.label }}</span>
+              </button>
             </template>
-          </a-select>
-          <div v-if="sourceLoading" class="srcTableState">正在读取源库表，请稍候…</div>
-          <div v-else-if="sourceError" class="srcTableState is-error">
-            读取源库表失败：{{ sourceError }}
-            <a class="lp-link" style="margin-left: 6px" @click="reloadSourceTables">重试</a>
           </div>
-          <div v-else-if="!sourceTableOptions.length" class="srcTableState">
-            源库没有可接入的业务表（系统/安全表不参与接入）
+          <div class="scPager">
+            <a-pagination
+              v-model:current="createPage"
+              :page-size="createPageSize"
+              :total="filteredSourceTables.length"
+              :show-size-changer="false"
+              size="small"
+            />
           </div>
-          <div v-else class="srcTableState">
-            已加入的表显示为灰色且不可重复选择；未加入的表保持正常颜色。
-          </div>
-        </a-form-item>
-      </a-form>
+        </section>
+      </div>
     </a-modal>
 
     <!-- 数据字典 -->
@@ -723,14 +742,15 @@ const creating = ref(false);
 const sourceTables = ref<SourceTableOption[]>([]);
 const sourceLoading = ref(false);
 const sourceError = ref('');
-const createFormRef = ref<any>(null);
-const createForm = reactive<{ connectionId: string; tableName?: string; schemaName?: string }>({
-  connectionId: '',
-  tableName: undefined,
-  schemaName: undefined,
-});
+const createForm = reactive<{ connectionId: string }>({ connectionId: '' });
+const createSelected = ref<string[]>([]);
+const createKeyword = ref('');
+const createPage = ref(1);
+const createPageSize = 60;
 const createConnection = computed(() => connections.value.find((item) => item.id === createForm.connectionId));
+const createDatabase = computed(() => createConnection.value?.database || '');
 const createSyncMode = computed(() => connectionSyncModeOf(createConnection.value));
+const selectedCount = computed(() => createSelected.value.length);
 /** 已加入数据源数据的源表（按连接 + 库 + 表判断），用于置灰禁用 */
 const addedSourceTableKeys = computed(() => {
   const set = new Set<string>();
@@ -746,15 +766,41 @@ const addedSourceTableKeys = computed(() => {
 
 const sourceTableOptions = computed(() =>
   sourceTables.value.map((item) => {
-    const key = `${selectedDatabase.value || ''}.${item.schema}.${item.table}`.toLowerCase();
+    const key = `${createDatabase.value}.${item.schema}.${item.table}`.toLowerCase();
+    const value = `${item.schema}.${item.table}`;
     const added = addedSourceTableKeys.value.has(key);
     return {
-      label: added ? `${item.schema}.${item.table}（已加入）` : `${item.schema}.${item.table}`,
-      value: item.table,
-      disabled: added,
+      label: value,
+      value,
+      schema: item.schema,
+      table: item.table,
       added,
+      selected: createSelected.value.includes(value),
     };
   }),
+);
+
+const filteredSourceTables = computed(() => {
+  const kw = createKeyword.value.trim().toLowerCase();
+  if (!kw) return sourceTableOptions.value;
+  return sourceTableOptions.value.filter((item) => item.label.toLowerCase().includes(kw));
+});
+
+const pagedSourceTables = computed(() => {
+  const start = (createPage.value - 1) * createPageSize;
+  return filteredSourceTables.value.slice(start, start + createPageSize);
+});
+
+watch(createKeyword, () => {
+  createPage.value = 1;
+});
+
+watch(
+  () => filteredSourceTables.value.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / createPageSize));
+    if (createPage.value > maxPage) createPage.value = maxPage;
+  },
 );
 
 const detailTable = ref<DataSourceTable | null>(null);
@@ -1342,8 +1388,9 @@ const onTreeMenu = (info: any, node: any) => {
 /* ------------------------------ 新建数据表 ------------------------------ */
 
 const onConnectionChange = async (connectionId: string) => {
-  createForm.tableName = undefined;
-  createForm.schemaName = undefined;
+  createSelected.value = [];
+  createKeyword.value = '';
+  createPage.value = 1;
   sourceTables.value = [];
   sourceError.value = '';
   if (!connectionId) return;
@@ -1363,55 +1410,75 @@ const reloadSourceTables = () => {
   if (createForm.connectionId) void onConnectionChange(createForm.connectionId);
 };
 
-const onSourceTableChange = (value: string) => {
-  const option = sourceTables.value.find((item) => item.table === value);
-  createForm.schemaName = option?.schema;
+/** 弹窗内切换数据连接 */
+const selectCreateConnection = (connectionId: string) => {
+  if (createForm.connectionId === connectionId) return;
+  createForm.connectionId = connectionId;
+  void onConnectionChange(connectionId);
+};
+
+/** 点选/取消一张未接入的表 */
+const toggleSourceTable = (item: { value: string; added: boolean }) => {
+  if (item.added) return;
+  if (createSelected.value.includes(item.value)) {
+    createSelected.value = createSelected.value.filter((value) => value !== item.value);
+  } else {
+    createSelected.value = [...createSelected.value, item.value];
+  }
 };
 
 const openCreate = () => {
-  if (!selectedConnectionId.value || !selectedDatabase.value) {
-    message.warning('请先在左侧选中一个数据库连接，再新建数据表');
-    return;
-  }
-  createForm.connectionId = '';
-  createForm.tableName = undefined;
-  createForm.schemaName = undefined;
-  sourceTables.value = [];
-  sourceError.value = '';
-  createFormRef.value?.clearValidate?.();
-  const connection = selectedConnection.value;
+  const connection = selectedConnection.value || connectionNodes.value[0];
   if (!connection) {
-    message.warning('选中的数据库连接不存在，请刷新后重试');
+    message.warning('还没有数据库连接，请先到「数据库连接」添加');
     return;
   }
   createForm.connectionId = connection.id;
+  createSelected.value = [];
+  createKeyword.value = '';
+  createPage.value = 1;
+  sourceTables.value = [];
+  sourceError.value = '';
   void onConnectionChange(connection.id);
   createOpen.value = true;
 };
 
 const submitCreate = async () => {
-  try {
-    await createFormRef.value?.validate?.();
-  } catch {
+  const chosen = sourceTableOptions.value.filter(
+    (item) => !item.added && createSelected.value.includes(item.value),
+  );
+  if (!chosen.length) {
+    message.warning('请至少选择一张尚未接入的表');
     return;
   }
   creating.value = true;
-  try {
-    await dataSourceApi.create({
-      connectionId: createForm.connectionId,
-      databaseName: selectedDatabase.value || undefined,
-      tableName: createForm.tableName,
-      schemaName: createForm.schemaName || 'dbo',
-      folder: selectedPath.value || undefined,
-    });
-    message.success('已加入数据源数据，正在执行首次全量并落盘');
+  let ok = 0;
+  const failures: string[] = [];
+  const folder = createForm.connectionId === selectedConnectionId.value ? selectedPath.value : '';
+  for (const item of chosen) {
+    try {
+      await dataSourceApi.create({
+        connectionId: createForm.connectionId,
+        databaseName: createDatabase.value || undefined,
+        tableName: item.table,
+        schemaName: item.schema || 'dbo',
+        folder: folder || undefined,
+      });
+      ok += 1;
+      createSelected.value = createSelected.value.filter((value) => value !== item.value);
+    } catch (error) {
+      failures.push(`${item.label}：${(error as Error).message}`);
+    }
+  }
+  creating.value = false;
+  if (ok > 0) {
+    message.success(`已接入 ${ok} 张表，正在自动执行首次全量并开启增量`);
     createOpen.value = false;
     page.value = 1;
     await Promise.all([loadRows(), loadTree()]);
-  } catch (error) {
-    message.error(`新增数据表失败：${(error as Error).message}`);
-  } finally {
-    creating.value = false;
+  }
+  if (failures.length) {
+    message.error(`有 ${failures.length} 张表接入失败：${failures.slice(0, 3).join('；')}`);
   }
 };
 
@@ -1860,20 +1927,187 @@ void openLibraryDictionary;
 void openPermissions;
 </script>
 
-<style scoped>
-.srcTableState {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 18px;
-  color: rgba(26, 26, 26, 0.5);
+<style>
+.source-create-dialog .ant-modal {
+  top: 18px;
+  max-width: 1500px;
+  padding-bottom: 0;
 }
-.srcTableState.is-error {
+.source-create-dialog .ant-modal-content {
+  padding: 0;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.source-create-dialog .ant-modal-body {
+  padding: 0;
+}
+
+.scHeader {
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  border-bottom: 1px solid #f0f0f0;
+}
+.scTitle {
+  font-size: 17px;
+  font-weight: 600;
+  color: rgba(26, 26, 26, 0.88);
+}
+.scHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scSelected {
+  margin-right: 6px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.55);
+}
+
+.scBody {
+  display: flex;
+  height: calc(86vh - 56px);
+  min-height: 420px;
+}
+.scSide {
+  width: 190px;
+  flex: 0 0 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0;
+  border-right: 1px solid #f0f0f0;
+}
+.scSideTitle {
+  padding: 0 16px 8px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.45);
+}
+.scConnList {
+  flex: 1;
+  overflow-y: auto;
+}
+.scConnItem {
+  padding: 9px 18px;
+  font-size: 14px;
+  color: rgba(26, 26, 26, 0.75);
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+.scConnItem:hover {
+  background: #f7faff;
+}
+.scConnItem.is-active {
+  background: #eaf3ff;
+  color: #247fff;
+  border-left-color: #247fff;
+  font-weight: 500;
+}
+.scConnMeta {
+  padding: 10px 16px 0;
+  font-size: 12px;
+  line-height: 20px;
+  color: rgba(26, 26, 26, 0.4);
+  border-top: 1px solid #f5f5f5;
+}
+
+.scMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 0;
+}
+.scToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+}
+.scMainTitle {
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.45);
+}
+.scSearch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.scRefresh {
+  font-size: 15px;
+  color: rgba(26, 26, 26, 0.55);
+  cursor: pointer;
+}
+.scRefresh:hover {
+  color: #247fff;
+}
+.scSearch .ant-input-affix-wrapper {
+  width: 220px;
+}
+
+.scChips {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  padding: 2px 4px 12px;
+}
+.scChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #e6f4fc;
+  border-radius: 4px;
+  background: #e6f4fc;
+  color: rgba(26, 26, 26, 0.82);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.scChip:hover {
+  background: #d8eefe;
+  border-color: #b9ddf8;
+}
+.scChip.is-selected {
+  background: #cfe8ff;
+  border-color: #247fff;
+  color: #1668dc;
+}
+.scChip.is-added,
+.scChip.is-added:hover {
+  background: #f2f2f2;
+  border-color: #f2f2f2;
+  color: #bfbfbf;
+  cursor: not-allowed;
+}
+.scChipIcon {
+  color: #247fff;
+  font-size: 13px;
+}
+.scChip.is-added .scChipIcon {
+  color: #c8c8c8;
+}
+
+.scEmpty {
+  width: 100%;
+  padding: 48px 0;
+  text-align: center;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.4);
+}
+.scEmpty.is-error {
   color: #ff4d4f;
 }
-.srcTableOption {
-  display: block;
-}
-.srcTableOption.is-added {
-  color: rgba(26, 26, 26, 0.35);
+
+.scPager {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 0 14px;
+  border-top: 1px solid #f5f5f5;
 }
 </style>

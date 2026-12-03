@@ -6,6 +6,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -51,6 +53,22 @@ public class SyncWorker {
             } catch (Exception e) {
                 log.warn("轻量 MQ 消费失败: {}", e.getMessage());
             }
+        }
+    }
+
+    /** 服务重启后自动恢复上次未完成的首次全量（pending / running），避免接入后一直不开始同步。 */
+    @EventListener(ApplicationReadyEvent.class)
+    public void recoverInterruptedSync() {
+        int count = 0;
+        for (DataSourceTableEntity table : tableRepository.findAll()) {
+            String status = table.getSyncStatus();
+            if ("pending".equals(status) || "running".equals(status)) {
+                lightMq.publish(table.getId(), "FULL");
+                count++;
+            }
+        }
+        if (count > 0) {
+            log.info("启动恢复：已重新投递 {} 张未完成首次全量的数据表", count);
         }
     }
 
