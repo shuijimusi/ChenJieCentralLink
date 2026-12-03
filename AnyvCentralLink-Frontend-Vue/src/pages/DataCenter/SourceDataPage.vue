@@ -408,6 +408,14 @@
             </template>
           </div>
           <div class="scPager">
+            <div class="scPagerLeft">
+              <a-button size="small" :disabled="creating || !currentPageUnadded.length" @click="confirmSyncScope('page')">
+                本页同步（{{ currentPageUnadded.length }}）
+              </a-button>
+              <a-button size="small" :disabled="creating || !allUnadded.length" @click="confirmSyncScope('db')">
+                全库同步（{{ allUnadded.length }}）
+              </a-button>
+            </div>
             <a-pagination
               v-model:current="createPage"
               :page-size="createPageSize"
@@ -761,7 +769,7 @@ const createForm = reactive<{ connectionId: string }>({ connectionId: '' });
 const createSelected = ref<string[]>([]);
 const createKeyword = ref('');
 const createPage = ref(1);
-const createPageSize = 60;
+const createPageSize = 72;
 const createConnection = computed(() => connections.value.find((item) => item.id === createForm.connectionId));
 const createDatabase = computed(() => createConnection.value?.database || '');
 const createSyncMode = computed(() => connectionSyncModeOf(createConnection.value));
@@ -780,19 +788,22 @@ const addedSourceTableKeys = computed(() => {
 });
 
 const sourceTableOptions = computed(() =>
-  sourceTables.value.map((item) => {
-    const key = `${createDatabase.value}.${item.schema}.${item.table}`.toLowerCase();
-    const value = `${item.schema}.${item.table}`;
-    const added = addedSourceTableKeys.value.has(key);
-    return {
-      label: value,
-      value,
-      schema: item.schema,
-      table: item.table,
-      added,
-      selected: createSelected.value.includes(value),
-    };
-  }),
+  sourceTables.value
+    .map((item) => {
+      const key = `${createDatabase.value}.${item.schema}.${item.table}`.toLowerCase();
+      const value = `${item.schema}.${item.table}`;
+      const added = addedSourceTableKeys.value.has(key);
+      return {
+        label: value,
+        value,
+        schema: item.schema,
+        table: item.table,
+        added,
+        selected: createSelected.value.includes(value),
+      };
+    })
+    // 已接入（已同步/实时增量）的表统一排到最后，未接入的优先展示
+    .sort((a, b) => (a.added === b.added ? a.label.localeCompare(b.label) : a.added ? 1 : -1)),
 );
 
 const filteredSourceTables = computed(() => {
@@ -1458,12 +1469,12 @@ const openCreate = () => {
   createOpen.value = true;
 };
 
-const submitCreate = async () => {
-  const chosen = sourceTableOptions.value.filter(
-    (item) => !item.added && createSelected.value.includes(item.value),
-  );
+const currentPageUnadded = computed(() => pagedSourceTables.value.filter((item) => !item.added));
+const allUnadded = computed(() => sourceTableOptions.value.filter((item) => !item.added));
+
+const createTables = async (chosen: typeof sourceTableOptions.value) => {
   if (!chosen.length) {
-    message.warning('请至少选择一张尚未接入的表');
+    message.warning('没有需要接入的表');
     return;
   }
   creating.value = true;
@@ -1487,14 +1498,42 @@ const submitCreate = async () => {
   }
   creating.value = false;
   if (ok > 0) {
-    message.success(`已接入 ${ok} 张表，正在自动执行首次全量并开启增量`);
-    createOpen.value = false;
+    message.success(`已接入 ${ok} 张表，正在分批执行首次全量并开启增量`);
     page.value = 1;
     await Promise.all([loadRows(), loadTree()]);
   }
   if (failures.length) {
     message.error(`有 ${failures.length} 张表接入失败：${failures.slice(0, 3).join('；')}`);
   }
+};
+
+const submitCreate = async () => {
+  const chosen = sourceTableOptions.value.filter(
+    (item) => !item.added && createSelected.value.includes(item.value),
+  );
+  if (!chosen.length) {
+    message.warning('请至少选择一张尚未接入的表');
+    return;
+  }
+  await createTables(chosen);
+  createOpen.value = false;
+};
+
+/** 本页 / 全库同步：二次确认后批量接入并平滑全量 */
+const confirmSyncScope = (scope: 'page' | 'db') => {
+  const list = scope === 'page' ? currentPageUnadded.value : allUnadded.value;
+  const title = scope === 'page' ? '本页同步' : '全库同步';
+  if (!list.length) {
+    message.warning(scope === 'page' ? '本页没有未接入的表' : '该库没有未接入的表');
+    return;
+  }
+  Modal.confirm({
+    title,
+    content: `将接入 ${list.length} 张未接入的表，并按每批 5000 行、批间停顿的平滑方式执行首次全量。确定开始吗？`,
+    okText: '开始同步',
+    cancelText: '取消',
+    onOk: () => createTables(list),
+  });
 };
 
 /* ------------------------------ 字典 / 预览 / 权限 / 任务 ------------------------------ */
@@ -2090,17 +2129,21 @@ void openPermissions;
 
 .scChips {
   flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(12, 30px);
+  grid-auto-columns: minmax(180px, 1fr);
   gap: 8px;
+  align-content: start;
+  overflow: auto;
   padding: 2px 4px 12px;
 }
 .scChip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
   height: 30px;
   padding: 0 10px;
   border: 1px solid #e6f4fc;
@@ -2110,6 +2153,11 @@ void openPermissions;
   font-size: 13px;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
+}
+.scChip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .scChip:hover {
   background: #d8eefe;
@@ -2148,9 +2196,14 @@ void openPermissions;
 
 .scPager {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
   padding: 10px 0 14px;
   border-top: 1px solid #f5f5f5;
+}
+.scPagerLeft {
+  display: flex;
+  gap: 8px;
 }
 
 .moveHint {
