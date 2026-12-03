@@ -260,6 +260,43 @@
                 </span>
                 <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
               </span>
+              <span class="lp-treeActions" @click.stop>
+                <span
+                  v-if="item.type === 'folder'"
+                  class="lp-treeAction"
+                  title="新建子文件夹"
+                  @click="createSubFolder({ key: item.path, type: 'folder' })"
+                >
+                  <PlusOutlined style="font-size: 11px" />
+                </span>
+                <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
+                  <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info) => onSearchMenu(info, item)">
+                      <template v-if="item.type === 'table'">
+                        <a-menu-item key="delete" danger>
+                          <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                          删除
+                        </a-menu-item>
+                      </template>
+                      <template v-else>
+                        <a-menu-item key="rename">
+                          <template #icon><EditOutlined style="font-size: 16px" /></template>
+                          重命名
+                        </a-menu-item>
+                        <a-menu-item key="move">
+                          <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
+                          移动到
+                        </a-menu-item>
+                        <a-menu-item key="delete" danger>
+                          <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                          删除
+                        </a-menu-item>
+                      </template>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+              </span>
             </div>
             <div v-if="!searchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
           </div>
@@ -319,15 +356,11 @@
                   >
                     <PlusOutlined style="font-size: 11px" />
                   </span>
-                  <a-dropdown v-if="node.type !== 'root'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                  <a-dropdown v-if="node.type !== 'root'" trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
                         <template v-if="node.type === 'table'">
-                          <a-menu-item key="edit">
-                            <template #icon><EditOutlined style="font-size: 16px" /></template>
-                            编辑
-                          </a-menu-item>
                           <a-menu-item key="delete" danger>
                             <template #icon><DeleteOutlined style="font-size: 16px" /></template>
                             删除
@@ -1464,6 +1497,23 @@ const onSearchResultClick = (item: any) => {
     treeKeyword.value = '';
     nextTick(() => onTreeSelect([path], { node: { key: path, type: 'folder' } }));
   }
+};
+
+/** spec136：搜索结果行与普通树行共用同一套 +/⋯ 操作 */
+const onSearchMenu = (info: any, item: any) => {
+  info?.domEvent?.stopPropagation?.();
+  if (item.type === 'table') {
+    const table = tables.value.find((t) => t.id === item.tableId);
+    if (info.key === 'delete' && table) deleteTable(table);
+    return;
+  }
+  const path = String(item.path ?? '');
+  if (info.key === 'rename') startRename(path);
+  else if (info.key === 'move') {
+    moveTarget.value = path;
+    moveTo.value = '';
+    moveKeyword.value = '';
+  } else if (info.key === 'delete') removeFolder(path);
 };
 
 const onTreeMenu = (info: any, node: any) => {

@@ -262,8 +262,7 @@
                       @click.stop
                       @keydown.stop
                       @press-enter="finishRename(String(node.key), true)"
-                      @blur="cancelRename"
-                      @focusout="cancelRename"
+                      @blur="finishRename(String(node.key), true)"
                       @keydown.esc="finishRename(String(node.key), false)"
                     />
                     <template v-else>
@@ -292,7 +291,7 @@
                       >
                         <PlusOutlined :style="{ fontSize: '11px' }" />
                       </span>
-                      <a-dropdown :trigger="['click']" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                      <a-dropdown :trigger="['click']" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                         <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                         <template #overlay>
                           <a-menu @click="(info: any) => onFolderMenu(info, String(node.key))">
@@ -1248,7 +1247,7 @@ const startRename = (path: string) => {
 const onRenameOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.('input.lp-renameInput')) return;
-  cancelRename();
+  if (renamingPath.value) finishRename(renamingPath.value, true);
 };
 
 const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);

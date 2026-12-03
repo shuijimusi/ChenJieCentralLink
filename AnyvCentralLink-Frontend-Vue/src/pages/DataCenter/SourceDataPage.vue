@@ -85,8 +85,13 @@
                         String(node.path ?? ''),
                       )
                     "
-                    @blur="cancelRename"
-                    @focusout="cancelRename"
+                    @blur="
+                      commitRename(
+                        String(node.connectionId ?? ''),
+                        String(node.database ?? ''),
+                        String(node.path ?? ''),
+                      )
+                    "
                     @keydown="onRenameKeydown"
                   />
                   <template v-else>
@@ -122,21 +127,13 @@
                   <a-dropdown
                     v-if="node.type !== 'conn'"
                     trigger="click"
-                    placement="bottomLeft"
+                    placement="bottomRight"
                     :overlay-style="{ zIndex: 2100 }"
                   >
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
                         <template v-if="node.type === 'table'">
-                          <a-menu-item key="preview">
-                            <template #icon><EyeOutlined style="font-size: 16px" /></template>
-                            预览
-                          </a-menu-item>
-                          <a-menu-item key="dict">
-                            <template #icon><TableOutlined style="font-size: 16px" /></template>
-                            数据字典
-                          </a-menu-item>
                           <a-menu-item key="move">
                             <template #icon><FolderFilled style="font-size: 16px" /></template>
                             移动到

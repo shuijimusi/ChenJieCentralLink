@@ -182,8 +182,7 @@
                     :bordered="false"
                     @click.stop
                     @press-enter="commitRename(String(node.key))"
-                    @blur="cancelRename"
-                    @focusout="cancelRename"
+                    @blur="commitRename(String(node.key))"
                     @keydown="onRenameKeydown"
                   />
                   <template v-else>
@@ -215,17 +214,13 @@
                   <a-dropdown
                     v-if="node.type !== 'root'"
                     trigger="click"
-                    placement="bottomLeft"
+                    placement="bottomRight"
                     :overlay-style="{ zIndex: 2100 }"
                   >
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
                         <template v-if="node.type === 'table'">
-                          <a-menu-item key="edit">
-                            <template #icon><EditOutlined style="font-size: 16px" /></template>
-                            编辑
-                          </a-menu-item>
                           <a-menu-item key="delete" danger>
                             <template #icon><DeleteOutlined style="font-size: 16px" /></template>
                             删除
