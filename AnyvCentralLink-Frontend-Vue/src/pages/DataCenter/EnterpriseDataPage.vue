@@ -187,18 +187,14 @@
               <DownOutlined class="lp-searchCaret" />
             </span>
             <template #overlay>
-              <div class="lp-filterPanel">
+              <div class="lp-searchScopeMenu">
                 <div
-                  :class="['lp-filterOption', searchScope === 'all' ? 'is-active' : '']"
-                  @click="setSearchScope('all')"
+                  v-for="option in SEARCH_FIELD_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-searchScopeItem', searchField === option.value ? 'is-active' : '']"
+                  @click="setSearchField(option.value)"
                 >
-                  <span class="lp-filterDot" />搜索全部
-                </div>
-                <div
-                  :class="['lp-filterOption', searchScope === 'current' ? 'is-active' : '']"
-                  @click="setSearchScope('current')"
-                >
-                  <span class="lp-filterDot" />搜索当前目录
+                  {{ option.label }}
                 </div>
               </div>
             </template>
@@ -206,7 +202,7 @@
           <a-input
             class="lp-searchInput"
             :value="treeKeyword"
-            :placeholder="searchScope === 'current' ? '搜索当前目录' : '搜索全部'"
+            placeholder="搜索全部"
             allow-clear
             @update:value="(v) => (treeKeyword = String(v))"
           />
@@ -236,7 +232,39 @@
           </a-dropdown>
         </div>
         <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
+          <div v-if="searchMode" class="lp-searchResults">
+            <div
+              v-for="item in searchResults"
+              :key="item.key"
+              class="lp-searchResult"
+              @click="onSearchResultClick(item)"
+            >
+              <span class="lp-searchResultIcon">
+                <HomeFilled v-if="item.type === 'root'" class="lp-homeIcon" style="font-size: 14px" />
+                <FolderFilled v-else-if="item.type === 'folder'" style="color: #fab007; font-size: 15px" />
+                <DatasetTypeIcon
+                  v-else-if="item.dataType === 'EXCEL数据表'"
+                  color="#42BB49"
+                  label="XL"
+                />
+                <TableTreeIcon v-else />
+              </span>
+              <span class="lp-searchResultText">
+                <span class="lp-searchResultName" :title="item.title">
+                  <span
+                    v-for="(part, index) in highlightParts(item.title)"
+                    :key="index"
+                    :class="part.match ? 'lp-kw' : ''"
+                    >{{ part.text }}</span
+                  >
+                </span>
+                <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+              </span>
+            </div>
+            <div v-if="!searchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+          </div>
           <a-tree
+            v-else
             block-node
             :tree-data="treeData"
             :selected-keys="selectedTreeKeys"
@@ -1037,13 +1065,20 @@ const setTypeFilter = (value: string) => {
   filterOpen.value = false;
 };
 
-/* spec112：左栏搜索框放大镜旁的下拉 —— 搜索范围（全部 / 当前目录） */
-const searchScope = ref<'all' | 'current'>('all');
+/* spec135：左栏搜索框放大镜旁的下拉 —— 搜索字段（全部 / 按名称 / 按描述） */
+const SEARCH_FIELD_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'name', label: '按名称' },
+  { value: 'desc', label: '按描述' },
+] as const;
 
-const setSearchScope = (scope: 'all' | 'current') => {
-  searchScope.value = scope;
-  treeKeyword.value = '';
+const searchField = ref<'all' | 'name' | 'desc'>('all');
+
+const setSearchField = (field: 'all' | 'name' | 'desc') => {
+  searchField.value = field;
 };
+
+const searchScope = ref<'all' | 'current'>('all');
 
 /** 限定搜索范围时，目录树只保留选中目录这一支 */
 const treeScopeRoot = computed(() =>
@@ -1353,6 +1388,44 @@ const treeData = computed<any[]>(() => {
   return [{ key: 'all', title: '全部企业数据', type: 'root', children: convert(folderTree.value) }];
 });
 
+/** spec135：搜索时改为扁平结果列表（名称 + 路径），按“全部/名称/描述”过滤 */
+const searchResults = computed<any[]>(() => {
+  const kw = treeKeyword.value.trim();
+  if (!kw) return [];
+  const field = searchField.value;
+  const hit = (title: string, subtitle: string) => {
+    if (field === 'name') return title.includes(kw);
+    if (field === 'desc') return subtitle.includes(kw);
+    return title.includes(kw) || subtitle.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: FolderTreeNode[], parentPath: string) => {
+    for (const node of nodes) {
+      const path = node.path;
+      const subtitle = ['全部企业数据', parentPath].filter(Boolean).join('/');
+      if (hit(node.name, subtitle)) {
+        out.push({ key: `folder:${path}`, title: node.name, subtitle, type: 'folder', path });
+      }
+      for (const table of tablesByFolder.value.get(path) ?? []) {
+        const tableSubtitle = table.location || `全部企业数据/${path}`;
+        if (hit(table.name, tableSubtitle)) {
+          out.push({
+            key: `table:${table.id}`,
+            title: table.name,
+            subtitle: tableSubtitle,
+            type: 'table',
+            tableId: table.id,
+            dataType: table.dataType,
+          });
+        }
+      }
+      walk(node.children, path);
+    }
+  };
+  walk(folderTree.value, '');
+  return out;
+});
+
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
 watch(treeData, () => {
   if (!renamingPath.value) return;
@@ -1377,6 +1450,20 @@ const onTreeSelect = (keys: (string | number)[], info: any) => {
     return;
   }
   if (key) toggleFolder(key);
+};
+
+/** spec135：点击扁平搜索结果 —— 表直接预览，文件夹清空搜索后进入 */
+const onSearchResultClick = (item: any) => {
+  if (item.type === 'table') {
+    const table = tables.value.find((t) => t.id === item.tableId);
+    if (table) openPreview(table);
+    return;
+  }
+  if (item.type === 'folder' && item.path) {
+    const path = String(item.path);
+    treeKeyword.value = '';
+    nextTick(() => onTreeSelect([path], { node: { key: path, type: 'folder' } }));
+  }
 };
 
 const onTreeMenu = (info: any, node: any) => {
