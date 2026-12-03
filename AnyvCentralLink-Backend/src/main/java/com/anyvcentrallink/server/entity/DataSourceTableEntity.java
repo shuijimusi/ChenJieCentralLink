@@ -87,7 +87,7 @@ public class DataSourceTableEntity {
     @Transient
     private Object preview;
 
-    /** 展示名：连接「表别名设置」前缀 + 字典别名（无字典时用表名） */
+    /** 展示名：数据库连接名称直接作为表别名前缀 + 字典别名（无字典时用表名） */
     @Transient
     private String aliasName;
 }

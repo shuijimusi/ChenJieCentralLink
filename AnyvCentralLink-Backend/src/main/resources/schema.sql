@@ -311,8 +311,6 @@ IF COL_LENGTH(N'dbo.data_connections', N'account_set_code') IS NULL
     ALTER TABLE dbo.data_connections ADD account_set_code NVARCHAR(64) NULL;
 IF COL_LENGTH(N'dbo.data_connections', N'account_set_name') IS NULL
     ALTER TABLE dbo.data_connections ADD account_set_name NVARCHAR(128) NULL;
-IF COL_LENGTH(N'dbo.data_connections', N'table_prefix') IS NULL
-    ALTER TABLE dbo.data_connections ADD table_prefix NVARCHAR(64) NULL;
 
 -- ============ 数据源数据 ============
 IF OBJECT_ID(N'dbo.data_source_tables', N'U') IS NULL

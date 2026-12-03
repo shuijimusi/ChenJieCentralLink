@@ -89,18 +89,21 @@ public class DataSourceController {
         }
         Page<DataSourceTableEntity> result = repo.findAll(spec,
                 PageableUtil.of(page, pageSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
-        Map<String, String> prefixes = new LinkedHashMap<>();
+        Map<String, String> connectionNames = new LinkedHashMap<>();
         for (DataConnectionEntity connection : connectionRepository.findAll()) {
-            if (connection.getTablePrefix() != null && !connection.getTablePrefix().isBlank()) {
-                prefixes.put(connection.getId(), connection.getTablePrefix().trim());
-            }
+            connectionNames.put(connection.getId(), connection.getName());
         }
         for (DataSourceTableEntity item : result.getContent()) {
-            String prefix = prefixes.get(item.getConnectionId());
+            // 以连接当前名称为准（连接改名后表别名同步变化），历史行缺失时回退到保存时的名称
+            String connectionName = connectionNames.get(item.getConnectionId());
+            if (connectionName == null || connectionName.isBlank()) {
+                connectionName = item.getConnectionName();
+            }
             String base = item.getDisplayName() == null || item.getDisplayName().isBlank()
                     ? item.getTableName() : item.getDisplayName();
-            if (prefix != null && base != null && !base.startsWith(prefix)) {
-                base = prefix + base;
+            if (connectionName != null && !connectionName.isBlank() && base != null
+                    && !base.startsWith(connectionName)) {
+                base = connectionName + base;
             }
             item.setAliasName(base);
         }
@@ -206,11 +209,8 @@ public class DataSourceController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "只允许接入业务表（系统/安全/平台元数据表不参与同步）: " + table);
         }
-        if (repo.existsByConnectionIdAndDatabaseNameAndTableName(conn.getId(), database, table)
-                || repo.findAll().stream().anyMatch(item -> item.getTableName() != null
-                        && item.getTableName().equalsIgnoreCase(table)
-                        && item.getDatabaseName() != null
-                        && item.getDatabaseName().equalsIgnoreCase(database))) {
+        // 同一连接下同一张表只能接入一次；不同连接即使库名相同也可各自接入
+        if (repo.existsByConnectionIdAndDatabaseNameAndTableName(conn.getId(), database, table)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "该数据表已加入数据源数据");
         }
         body.setId("ds" + System.currentTimeMillis());

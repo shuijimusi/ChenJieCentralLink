@@ -66,8 +66,10 @@ public class ConnectionController {
         body.setId(null);
         body.setId("c" + System.currentTimeMillis());
         if (body.getName() == null || body.getName().isBlank()) {
-            body.setName("新建连接");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入连接名称");
         }
+        body.setName(body.getName().trim());
+        ensureUniqueName(body.getName(), null);
         if (body.getType() == null || body.getType().isBlank()) {
             body.setType("SQL Server");
         }
@@ -116,8 +118,24 @@ public class ConnectionController {
     public DataConnectionEntity updateById(@PathVariable String id, @RequestBody DataConnectionEntity body) {
         DataConnectionEntity existing = find(id);
         MergeUtil.copyNonNull(body, existing);
+        if (existing.getName() == null || existing.getName().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入连接名称");
+        }
+        existing.setName(existing.getName().trim());
+        ensureUniqueName(existing.getName(), existing.getId());
         existing.setUpdatedAt(TimeUtil.now());
         return repo.save(existing);
+    }
+
+    /** 连接名称是数据源数据的表别名来源，必须全局唯一（忽略大小写与首尾空格）。 */
+    private void ensureUniqueName(String name, String excludeId) {
+        String value = name == null ? "" : name.trim();
+        boolean duplicated = repo.findAll().stream()
+                .filter(item -> excludeId == null || !excludeId.equals(item.getId()))
+                .anyMatch(item -> item.getName() != null && value.equalsIgnoreCase(item.getName().trim()));
+        if (duplicated) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "连接名称「" + value + "」已存在，请更换名称");
+        }
     }
 
     @DeleteMapping("/{id}")

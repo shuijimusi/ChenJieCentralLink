@@ -153,8 +153,8 @@
         :label-col="{ style: { width: '108px' } }"
         :wrapper-col="{ style: { flex: '1', minWidth: '0' } }"
       >
-        <a-form-item label="连接名称" name="name" :rules="[{ required: true, message: '请输入连接名称' }]">
-          <a-input v-model:value="form.name" placeholder="请输入连接名称" />
+        <a-form-item label="连接名称" name="name" :rules="[uniqueNameRule]">
+          <a-input v-model:value="form.name" placeholder="请输入连接名称（用于区分数据库与表，不能重名）" />
         </a-form-item>
         <a-form-item label="连接类型" name="type" :rules="[{ required: true, message: '请选择类型' }]">
           <a-select v-model:value="form.type" show-search option-filter-prop="label" :options="typeOptions" />
@@ -192,13 +192,6 @@
             />
             <a-button html-type="button" :loading="databaseLoading" @click="fetchDatabases">获取列表</a-button>
           </div>
-        </a-form-item>
-        <a-form-item
-          label="表别名设置"
-          name="tablePrefix"
-          extra="仅「数据源数据」生效：表显示名 = 前缀 + 字典表别名（无字典时用表名），例如填写「金华亚虎」后，产品表显示为「金华亚虎产品表」"
-        >
-          <a-input v-model:value="form.tablePrefix" placeholder="如：金华亚虎 / 罗赛特 / 泰国亚虎" />
         </a-form-item>
         <a-form-item v-if="editing?.id" label="数据字典">
           <div class="conn-dict">
@@ -346,6 +339,19 @@ const titleText = '数据库连接';
 
 const connections = ref<ConnectionItem[]>([]);
 const loading = ref(false);
+
+/** 连接名称全局唯一：它直接作为数据源数据的表别名，重名会导致库/表无法区分 */
+const uniqueNameRule = {
+  required: true,
+  validator: (_rule: unknown, value: string) => {
+    const name = String(value ?? '').trim();
+    if (!name) return Promise.reject('请输入连接名称');
+    const duplicated = connections.value.some(
+      (item) => item.id !== editing.value?.id && item.name.trim().toLowerCase() === name.toLowerCase(),
+    );
+    return duplicated ? Promise.reject('连接名称已存在，请更换名称') : Promise.resolve();
+  },
+};
 
 const selected = ref('all');
 const keyword = ref('');
@@ -672,6 +678,7 @@ const submit = async () => {
   const { intervalSeconds, retentionDays } = values;
   delete values.intervalSeconds;
   delete values.retentionDays;
+  delete values.tablePrefix;
   delete values.replicaDatabase;
   delete values.distributionDatabase;
   delete values.publicationName;

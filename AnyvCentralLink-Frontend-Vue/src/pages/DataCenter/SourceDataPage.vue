@@ -66,7 +66,7 @@
                 <span class="lp-treeIconSlot">
                   <HomeFilled v-if="node.type === 'root'" class="lp-homeIcon" style="font-size: 14px" />
                   <TableOutlined v-else-if="node.type === 'table'" style="color: #247fff; font-size: 15px" />
-                  <DatabaseOutlined v-else-if="node.type === 'db'" style="color: #247fff; font-size: 14px" />
+                  <DatabaseOutlined v-else-if="node.type === 'conn'" style="color: #247fff; font-size: 14px" />
                   <FolderFilled v-else style="color: #fab007; font-size: 15px" />
                 </span>
                 <span class="lp-treeTextWrap">
@@ -78,7 +78,13 @@
                     size="small"
                     :bordered="false"
                     @click.stop
-                    @press-enter="commitRename(String(node.database ?? ''), String(node.path ?? ''))"
+                    @press-enter="
+                      commitRename(
+                        String(node.connectionId ?? ''),
+                        String(node.database ?? ''),
+                        String(node.path ?? ''),
+                      )
+                    "
                     @blur="cancelRename"
                     @focusout="cancelRename"
                     @keydown="onRenameKeydown"
@@ -106,14 +112,19 @@
                   @click.stop
                 >
                   <span
-                    v-if="node.type === 'db' || node.type === 'folder'"
+                    v-if="node.type === 'conn' || node.type === 'folder'"
                     class="lp-treeAction"
                     title="新建文件夹"
                     @click="createSubFolder(node)"
                   >
                     <PlusOutlined style="font-size: 11px" />
                   </span>
-                  <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                  <a-dropdown
+                    v-if="node.type !== 'conn'"
+                    trigger="click"
+                    placement="bottomLeft"
+                    :overlay-style="{ zIndex: 2100 }"
+                  >
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
@@ -148,8 +159,8 @@
               </span>
             </template>
           </a-tree>
-          <div v-if="!databaseNames.length" class="lp-treeEmptyTip">
-            还没有数据库连接，库文件夹会自动跟随连接生成；请先到「数据库连接」添加。
+          <div v-if="!connectionNodes.length" class="lp-treeEmptyTip">
+            还没有数据库连接，目录会自动跟随连接生成；请先到「数据库连接」添加。
           </div>
         </div>
       </div>
@@ -158,12 +169,12 @@
         <!-- 数据表详情 -->
         <template v-if="detailTable">
           <div class="lp-crumb">
-            <span class="lp-link" @click="detailTable = null">所有数据源</span>
+            <span class="lp-link" @click="backToList()">所有数据源</span>
             <span style="margin: 0 4px">/</span>
-            <span class="lp-link" @click="backToList(detailTable.databaseName)">{{ detailTable.databaseName }}</span>
+            <span class="lp-link" @click="backToList(detailTable)">{{ detailTable.connectionName || detailTable.databaseName }}</span>
             <template v-if="detailTable.folder">
               <span style="margin: 0 4px">/</span>
-              <span class="lp-link" @click="backToList(detailTable.databaseName, detailTable.folder)">
+              <span class="lp-link" @click="backToList(detailTable, detailTable.folder)">
                 {{ detailTable.folder }}
               </span>
             </template>
@@ -177,6 +188,7 @@
                 {{ tableDisplayName(detailTable) }}
               </span>
               <span class="lp-resMeta">
+                <span>连接 {{ detailTable.connectionName || '-' }}</span>
                 <span>数据库 {{ detailTable.databaseName }}</span>
                 <span>目录 {{ detailTable.folder || '根目录' }}</span>
                 <span>同步状态 {{ STATUS_META[detailTable.syncStatus]?.text || detailTable.syncStatus }}</span>
@@ -236,10 +248,15 @@
         <!-- 数据库 / 文件夹列表 -->
         <template v-else>
           <div class="lp-crumb">
-            <span class="lp-link" @click="selectDatabase('')">所有数据源</span>
-            <span v-if="selectedDatabase">
+            <span class="lp-link" @click="selectConnection('')">所有数据源</span>
+            <span v-if="selectedConnectionId">
               <span style="margin: 0 4px">/</span>
-              <span class="lp-link" @click="selectDatabasePath('')">{{ selectedDatabase }}</span>
+              <span class="lp-link" @click="selectDatabasePath('')">
+                {{ selectedConnection?.name || selectedDatabase }}
+              </span>
+              <span v-if="selectedDatabase" class="lp-resMeta" style="margin-left: 6px">
+                {{ selectedDatabase }}
+              </span>
             </span>
             <span v-for="(segment, index) in pathSegments" :key="pathSegments.slice(0, index + 1).join('/')">
               <span style="margin: 0 4px">/</span>
@@ -251,24 +268,25 @@
           <div class="lp-rightHeader">
             <div class="lp-resTitleRow">
               <span class="lp-resTitle">
-                <FolderFilled v-if="selectedDatabase" class="lp-folderIcon" />
+                <FolderFilled v-if="selectedConnectionId" class="lp-folderIcon" />
                 <HomeFilled v-else class="lp-homeIcon" />
                 {{ currentName }}
               </span>
             </div>
-            <div v-if="selectedDatabase" style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+            <div v-if="selectedConnectionId" style="margin-left: auto; display: flex; gap: 8px; align-items: center">
               <a-button @click="erOpen = true">
                 <template #icon><ApartmentOutlined /></template>
                 ER 图
               </a-button>
             </div>
             <span class="lp-resMeta lp-resMetaBelow">
-              <template v-if="selectedDatabase">
+              <template v-if="selectedConnectionId">
+                <span>数据库 {{ selectedDatabase || '-' }}</span>
                 <span>文件夹 {{ subFolderCount }} 个</span>
                 <span>数据表 {{ total }} 张</span>
               </template>
               <template v-else>
-                <span>数据库 {{ databaseNames.length }} 个</span>
+                <span>数据库连接 {{ connectionNodes.length }} 个</span>
                 <span>数据表 {{ totalTables }} 张</span>
               </template>
             </span>
@@ -324,7 +342,7 @@
 
     <!-- 新建数据表 -->
     <a-modal
-      :title="selectedDatabase ? `新建数据表 · ${selectedDatabase}` : '新建数据表'"
+      :title="selectedConnection ? `新建数据表 · ${selectedConnection.name}` : '新建数据表'"
       :open="createOpen"
       :confirm-loading="creating"
       ok-text="创建并全量同步"
@@ -334,10 +352,10 @@
       @ok="submitCreate"
     >
       <a-form ref="createFormRef" :model="createForm" layout="vertical" style="margin-top: 12px">
-        <a-form-item label="数据库">
-          <span>{{ selectedDatabase || '未选择' }}</span>
+        <a-form-item label="数据库连接">
+          <span>{{ selectedConnection?.name || '未选择' }}</span>
           <span style="margin-left: 8px; color: rgba(26, 26, 26, 0.45); font-size: 12px">
-            跟随左侧选中的数据库，不需要再选数据库连接
+            数据库 {{ selectedDatabase || '-' }}，跟随左侧选中的连接
           </span>
         </a-form-item>
         <a-form-item v-if="createConnection" label="增量同步方式">
@@ -358,11 +376,27 @@
           <a-select
             v-model:value="createForm.tableName"
             show-search
-            placeholder="请选择需要接入的源表"
+            :loading="sourceLoading"
+            :placeholder="sourceLoading ? '正在读取源库表…' : '请选择需要接入的源表'"
             option-filter-prop="label"
             :options="sourceTableOptions"
             @change="onSourceTableChange"
-          />
+          >
+            <template #option="option">
+              <span :class="['srcTableOption', option.added ? 'is-added' : '']">{{ option.label }}</span>
+            </template>
+          </a-select>
+          <div v-if="sourceLoading" class="srcTableState">正在读取源库表，请稍候…</div>
+          <div v-else-if="sourceError" class="srcTableState is-error">
+            读取源库表失败：{{ sourceError }}
+            <a class="lp-link" style="margin-left: 6px" @click="reloadSourceTables">重试</a>
+          </div>
+          <div v-else-if="!sourceTableOptions.length" class="srcTableState">
+            源库没有可接入的业务表（系统/安全表不参与接入）
+          </div>
+          <div v-else class="srcTableState">
+            已加入的表显示为灰色且不可重复选择；未加入的表保持正常颜色。
+          </div>
         </a-form-item>
       </a-form>
     </a-modal>
@@ -637,8 +671,8 @@ function buildFolderTree(paths: string[]): FolderTreeNode[] {
 
 const parentPathOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const leafName = (path: string) => path.split('/').pop() || path;
-const folderKey = (database: string, path: string) => `folder:${database}:${path}`;
-const dbKey = (database: string) => `db:${database}`;
+const folderKey = (connectionId: string, path: string) => `folder:${connectionId}:${path}`;
+const connKey = (connectionId: string) => `conn:${connectionId}`;
 
 interface LibraryDictField {
   fieldName: string;
@@ -662,6 +696,7 @@ const folderItems = ref<DataSourceFolderItem[]>([]);
 const treeTables = ref<DataSourceTable[]>([]);
 const rows = ref<DataSourceTable[]>([]);
 const total = ref(0);
+const selectedConnectionId = ref('');
 const selectedDatabase = ref('');
 const selectedPath = ref('');
 const expandedKeys = ref<(string | number)[]>(['all']);
@@ -686,6 +721,8 @@ const roles = ref<string[]>([]);
 const createOpen = ref(false);
 const creating = ref(false);
 const sourceTables = ref<SourceTableOption[]>([]);
+const sourceLoading = ref(false);
+const sourceError = ref('');
 const createFormRef = ref<any>(null);
 const createForm = reactive<{ connectionId: string; tableName?: string; schemaName?: string }>({
   connectionId: '',
@@ -694,8 +731,30 @@ const createForm = reactive<{ connectionId: string; tableName?: string; schemaNa
 });
 const createConnection = computed(() => connections.value.find((item) => item.id === createForm.connectionId));
 const createSyncMode = computed(() => connectionSyncModeOf(createConnection.value));
+/** 已加入数据源数据的源表（按连接 + 库 + 表判断），用于置灰禁用 */
+const addedSourceTableKeys = computed(() => {
+  const set = new Set<string>();
+  treeTables.value
+    .filter((row) => row.connectionId === createForm.connectionId)
+    .forEach((row) =>
+      set.add(
+        `${row.databaseName || ''}.${row.schemaName || 'dbo'}.${row.tableName}`.toLowerCase(),
+      ),
+    );
+  return set;
+});
+
 const sourceTableOptions = computed(() =>
-  sourceTables.value.map((item) => ({ label: `${item.schema}.${item.table}`, value: item.table })),
+  sourceTables.value.map((item) => {
+    const key = `${selectedDatabase.value || ''}.${item.schema}.${item.table}`.toLowerCase();
+    const added = addedSourceTableKeys.value.has(key);
+    return {
+      label: added ? `${item.schema}.${item.table}（已加入）` : `${item.schema}.${item.table}`,
+      value: item.table,
+      disabled: added,
+      added,
+    };
+  }),
 );
 
 const detailTable = ref<DataSourceTable | null>(null);
@@ -783,6 +842,7 @@ const loadRows = async () => {
       page: page.value,
       pageSize: pageSize.value,
       keyword: keyword.value || undefined,
+      connectionId: selectedConnectionId.value || undefined,
       database: selectedDatabase.value || undefined,
       folder: selectedPath.value || undefined,
     });
@@ -809,7 +869,7 @@ onMounted(() => {
     .catch(() => (roles.value = []));
 });
 
-watch([page, pageSize, selectedDatabase, selectedPath], loadRows, { immediate: true });
+watch([page, pageSize, selectedConnectionId, selectedPath], loadRows, { immediate: true });
 
 /** 右侧关键词防抖，避免每次按键都请求列表 */
 let keywordTimer: number | undefined;
@@ -849,38 +909,39 @@ onUnmounted(() => {
   if (keywordTimer !== undefined) window.clearTimeout(keywordTimer);
 });
 
-/** 目录树第一层固定跟随数据库连接：库名 = 连接配置里的 database（spec81/spec82） */
-const databaseNames = computed(() => {
-  const set = new Set<string>();
-  connections.value.forEach((item) => {
-    if (item.database) set.add(item.database);
-  });
-  return Array.from(set).sort((a, b) => a.localeCompare(b));
-});
+/** 目录树第一层跟随数据库连接：显示连接名称，用它区分不同库、不同连接（连接名称全局唯一） */
+const connectionNodes = computed(() =>
+  connections.value
+    .filter((item) => item.database && item.database.trim())
+    .slice()
+    .sort((a, b) => a.name.localeCompare(b.name)),
+);
 
-const connectionByDatabase = computed(() => {
-  const map = new Map<string, ConnectionItem>();
-  connections.value.forEach((item) => {
-    if (item.database && !map.has(item.database)) map.set(item.database, item);
-  });
-  return map;
-});
+const selectedConnection = computed(() =>
+  connections.value.find((item) => item.id === selectedConnectionId.value),
+);
 
-const tableCountByDatabase = computed(() => {
+const tableCountByConnection = computed(() => {
   const map = new Map<string, number>();
-  treeTables.value.forEach((row) => map.set(row.databaseName, (map.get(row.databaseName) ?? 0) + 1));
+  treeTables.value.forEach((row) => map.set(row.connectionId, (map.get(row.connectionId) ?? 0) + 1));
   return map;
 });
 
-const folderPathsByDatabase = computed(() => {
+const folderPathsByConnection = computed(() => {
   const map = new Map<string, Set<string>>();
-  const addPath = (database: string, path: string) => {
-    if (!map.has(database)) map.set(database, new Set());
+  const addPath = (connectionId: string, path: string) => {
+    if (!connectionId) return;
+    if (!map.has(connectionId)) map.set(connectionId, new Set());
     const parts = path.split('/').filter(Boolean);
-    parts.forEach((_, index) => map.get(database)!.add(parts.slice(0, index + 1).join('/')));
+    parts.forEach((_, index) => map.get(connectionId)!.add(parts.slice(0, index + 1).join('/')));
   };
-  folderItems.value.forEach((item) => addPath(item.databaseName, item.path));
-  treeTables.value.forEach((row) => addPath(row.databaseName, row.folder || ''));
+  // 目录表按库名存储：同一库名对应多个连接时，各连接下都展示该目录
+  folderItems.value.forEach((item) =>
+    connections.value
+      .filter((conn) => conn.database === item.databaseName)
+      .forEach((conn) => addPath(conn.id, item.path)),
+  );
+  treeTables.value.forEach((row) => addPath(row.connectionId, row.folder || ''));
   return map;
 });
 
@@ -905,11 +966,11 @@ const highlightParts = (text: string) => {
 
 const tableDisplayName = (row: DataSourceTable) => row.aliasName || row.displayName || row.tableName;
 
-/** 按「数据库 + 目录」归类数据表，用于目录树叶子节点 */
-const tablesByDatabaseFolder = computed(() => {
+/** 按「连接 + 目录」归类数据表，用于目录树叶子节点 */
+const tablesByConnectionFolder = computed(() => {
   const map = new Map<string, DataSourceTable[]>();
   treeTables.value.forEach((row) => {
-    const key = `${row.databaseName}\u0000${row.folder || ''}`;
+    const key = `${row.connectionId}\u0000${row.folder || ''}`;
     if (!map.has(key)) map.set(key, []);
     map.get(key)!.push(row);
   });
@@ -919,8 +980,8 @@ const tablesByDatabaseFolder = computed(() => {
 const treeData = computed<any[]>(() => {
   const kw = folderKeyword.value.trim();
   const matches = (name: string) => !kw || name.includes(kw);
-  const tablesOf = (database: string, folder: string) =>
-    (tablesByDatabaseFolder.value.get(`${database}\u0000${folder}`) ?? []).filter((row) =>
+  const tablesOf = (connectionId: string, folder: string) =>
+    (tablesByConnectionFolder.value.get(`${connectionId}\u0000${folder}`) ?? []).filter((row) =>
       matches(tableDisplayName(row)),
     );
   const tableNode = (row: DataSourceTable) => ({
@@ -929,46 +990,63 @@ const treeData = computed<any[]>(() => {
     isLeaf: true,
     type: 'table',
     tableId: row.id,
+    connectionId: row.connectionId,
     database: row.databaseName,
     path: row.folder || '',
-    subtitle: ['所有数据源', row.databaseName, row.folder].filter(Boolean).join('/'),
+    subtitle: ['所有数据源', row.connectionName || row.databaseName, row.folder].filter(Boolean).join('/'),
   });
-  const convert = (nodes: FolderTreeNode[], database: string): any[] =>
+  const convert = (
+    nodes: FolderTreeNode[],
+    connectionId: string,
+    connectionName: string,
+    database: string,
+  ): any[] =>
     nodes
       .map((node) => ({
         node,
-        children: [...convert(node.children, database), ...tablesOf(database, node.path).map(tableNode)],
+        children: [
+          ...convert(node.children, connectionId, connectionName, database),
+          ...tablesOf(connectionId, node.path).map(tableNode),
+        ],
       }))
       .filter(({ node, children }) => matches(node.name) || children.length > 0)
       .map(({ node, children }) => ({
-        key: folderKey(database, node.path),
+        key: folderKey(connectionId, node.path),
         title: node.name,
         type: 'folder',
+        connectionId,
+        connectionName,
         database,
         path: node.path,
-        subtitle: ['所有数据源', database, parentPathOf(node.path)].filter(Boolean).join('/'),
+        subtitle: ['所有数据源', connectionName, parentPathOf(node.path)].filter(Boolean).join('/'),
         children: children.length ? children : undefined,
       }));
 
-  const databaseNodes = databaseNames.value
-    .map((database) => {
-      const paths = Array.from(folderPathsByDatabase.value.get(database) ?? []);
-      const children = [...convert(buildFolderTree(paths), database), ...tablesOf(database, '').map(tableNode)];
-      return { database, children };
+  const connectionTree = connectionNodes.value
+    .map((conn) => {
+      const paths = Array.from(folderPathsByConnection.value.get(conn.id) ?? []);
+      const children = [
+        ...convert(buildFolderTree(paths), conn.id, conn.name, conn.database),
+        ...tablesOf(conn.id, '').map(tableNode),
+      ];
+      return { conn, children };
     })
-    .filter((item) => !kw || matches(item.database) || item.children.length > 0)
-    .sort((a, b) => a.database.localeCompare(b.database))
+    .filter(
+      (item) =>
+        !kw || matches(item.conn.name) || matches(item.conn.database || '') || item.children.length > 0,
+    )
     .map((item) => ({
-      key: dbKey(item.database),
-      title: item.database,
-      type: 'db',
-      database: item.database,
-      tableCount: tableCountByDatabase.value.get(item.database) ?? 0,
-      subtitle: '所有数据源',
+      key: connKey(item.conn.id),
+      title: item.conn.name,
+      type: 'conn',
+      connectionId: item.conn.id,
+      database: item.conn.database,
+      tableCount: tableCountByConnection.value.get(item.conn.id) ?? 0,
+      subtitle: item.conn.database || '所有数据源',
       children: item.children.length ? item.children : undefined,
     }));
 
-  return [{ key: 'all', title: '所有数据源', type: 'root', children: databaseNodes.length ? databaseNodes : undefined }];
+  return [{ key: 'all', title: '所有数据源', type: 'root', children: connectionTree.length ? connectionTree : undefined }];
 });
 
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
@@ -986,21 +1064,27 @@ watch(treeData, () => {
 onUnmounted(() => unbindRenameOutside());
 
 const selectedKey = computed(() =>
-  !selectedDatabase.value ? 'all' : selectedPath.value ? folderKey(selectedDatabase.value, selectedPath.value) : dbKey(selectedDatabase.value),
+  !selectedConnectionId.value
+    ? 'all'
+    : selectedPath.value
+      ? folderKey(selectedConnectionId.value, selectedPath.value)
+      : connKey(selectedConnectionId.value),
 );
 const currentName = computed(() =>
-  !selectedDatabase.value ? '所有数据源' : selectedPath.value ? leafName(selectedPath.value) : selectedDatabase.value,
+  !selectedConnectionId.value
+    ? '所有数据源'
+    : selectedPath.value
+      ? leafName(selectedPath.value)
+      : selectedConnection.value?.name || selectedDatabase.value,
 );
 const pathSegments = computed(() => selectedPath.value.split('/').filter(Boolean));
 const totalTables = computed(() => folders.value.reduce((sum, item) => sum + item.tableCount, 0));
 const subFolderCount = computed(() => {
-  if (!selectedDatabase.value) return 0;
-  const paths = folderPathsByDatabase.value.get(selectedDatabase.value) ?? new Set<string>();
+  if (!selectedConnectionId.value) return 0;
+  const paths = folderPathsByConnection.value.get(selectedConnectionId.value) ?? new Set<string>();
   return Array.from(paths).filter((path) => parentPathOf(path) === selectedPath.value).length;
 });
-const currentDatabaseConnectionId = computed(
-  () => (selectedDatabase.value ? connectionByDatabase.value.get(selectedDatabase.value)?.id : undefined),
-);
+const currentDatabaseConnectionId = computed(() => selectedConnectionId.value || undefined);
 
 /** 排序与类型筛选实际作用到右侧列表（该页数据均为数据库表） */
 const filteredRows = computed(() => {
@@ -1036,8 +1120,9 @@ const setTypeFilter = (value: string) => {
 
 /* ------------------------------ 目录操作 ------------------------------ */
 
-const selectDatabase = (database: string) => {
-  selectedDatabase.value = database;
+const selectConnection = (connectionId: string) => {
+  selectedConnectionId.value = connectionId;
+  selectedDatabase.value = connections.value.find((item) => item.id === connectionId)?.database || '';
   selectedPath.value = '';
   page.value = 1;
 };
@@ -1059,28 +1144,35 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
     if (row) void openPreview(row);
     return;
   }
-  // 点击数据库 / 文件夹节点时退出详情，回到列表
+  // 点击连接 / 文件夹节点时退出详情，回到列表
   detailTable.value = null;
   if (node.type === 'root') {
-    selectDatabase('');
+    selectConnection('');
     expandedKeys.value = ['all'];
     return;
   }
-  if (node.type === 'db' && node.database) {
-    selectDatabase(node.database);
-    expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', dbKey(node.database)]));
+  if (node.type === 'conn' && node.connectionId) {
+    selectConnection(node.connectionId);
+    expandedKeys.value = Array.from(
+      new Set([...expandedKeys.value, 'all', connKey(node.connectionId)]),
+    );
     return;
   }
-  if (node.type === 'folder' && node.database && node.path) {
-    const nodeKey = folderKey(node.database, node.path);
-    const wasSelected = selectedDatabase.value === node.database && selectedPath.value === node.path;
+  if (node.type === 'folder' && node.connectionId && node.path) {
+    const connectionId = String(node.connectionId);
+    const nodeKey = folderKey(connectionId, node.path);
+    const wasSelected =
+      selectedConnectionId.value === connectionId && selectedPath.value === node.path;
     const isExpanded = expandedKeys.value.includes(nodeKey);
-    selectedDatabase.value = node.database;
+    selectedConnectionId.value = connectionId;
+    selectedDatabase.value = String(node.database ?? '');
     selectedPath.value = node.path;
     page.value = 1;
-    const ancestors: (string | number)[] = ['all', dbKey(node.database)];
+    const ancestors: (string | number)[] = ['all', connKey(connectionId)];
     const parts = node.path.split('/').filter(Boolean);
-    parts.forEach((_: string, index: number) => ancestors.push(folderKey(node.database, parts.slice(0, index + 1).join('/'))));
+    parts.forEach((_: string, index: number) =>
+      ancestors.push(folderKey(connectionId, parts.slice(0, index + 1).join('/'))),
+    );
     if (wasSelected && isExpanded) {
       expandedKeys.value = expandedKeys.value.filter((key) => String(key) !== nodeKey);
     } else {
@@ -1089,8 +1181,8 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   }
 };
 
-const startRename = (database: string, path: string) => {
-  renamingKey.value = folderKey(database, path);
+const startRename = (connectionId: string, database: string, path: string) => {
+  renamingKey.value = folderKey(connectionId, path);
   renameValue.value = leafName(path);
   renameDone.value = false;
   document.removeEventListener('mousedown', onRenameOutside, true);
@@ -1136,10 +1228,10 @@ const cancelRename = () => {
 
 /** 只在数据库名文件夹（含其子文件夹）下新建，第一层数据库节点不允许手动创建（spec82） */
 const createFolder = async (parentPath: string) => {
-  if (!selectedDatabase.value) {
+  if (!selectedConnectionId.value || !selectedDatabase.value) {
     message.warning(
-      databaseNames.value.length
-        ? '请先选择左侧的数据库文件夹，再新建文件夹'
+      connectionNodes.value.length
+        ? '请先选择左侧的数据库连接，再新建文件夹'
         : '还没有数据库连接，请先到「数据库连接」添加',
     );
     return;
@@ -1152,22 +1244,24 @@ const createFolder = async (parentPath: string) => {
     message.error(`新建文件夹失败：${(error as Error).message}`);
     return;
   }
-  const ancestors: (string | number)[] = ['all', dbKey(selectedDatabase.value)];
+  const ancestors: (string | number)[] = ['all', connKey(selectedConnectionId.value)];
   const parts = path.split('/').filter(Boolean);
   parts.slice(0, -1).forEach((_: string, index: number) =>
-    ancestors.push(folderKey(selectedDatabase.value, parts.slice(0, index + 1).join('/'))),
+    ancestors.push(folderKey(selectedConnectionId.value, parts.slice(0, index + 1).join('/'))),
   );
-  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...ancestors, folderKey(selectedDatabase.value, path)]));
+  expandedKeys.value = Array.from(
+    new Set([...expandedKeys.value, ...ancestors, folderKey(selectedConnectionId.value, path)]),
+  );
   selectedPath.value = path;
   page.value = 1;
   await loadFolders();
   await nextTick();
-  startRename(selectedDatabase.value, path);
+  startRename(selectedConnectionId.value, selectedDatabase.value, path);
 };
 
-/** 树行上的加号：数据库节点下建一级文件夹，文件夹节点下建子文件夹 */
+/** 树行上的加号：连接节点下建一级文件夹，文件夹节点下建子文件夹 */
 const createSubFolder = (node: any) => {
-  createFolder(node?.type === 'db' ? '' : String(node?.path ?? ''));
+  createFolder(node?.type === 'conn' ? '' : String(node?.path ?? ''));
 };
 
 const onRenameKeydown = (event: KeyboardEvent) => {
@@ -1175,7 +1269,7 @@ const onRenameKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape') cancelRename();
 };
 
-const commitRename = async (database: string, path: string) => {
+const commitRename = async (connectionId: string, database: string, path: string) => {
   if (renameDone.value) return;
   renameDone.value = true;
   const name = renameValue.value.trim();
@@ -1188,7 +1282,10 @@ const commitRename = async (database: string, path: string) => {
     message.error(`重命名失败：${(error as Error).message}`);
     return;
   }
-  if (selectedDatabase.value === database && (selectedPath.value === path || selectedPath.value.startsWith(`${path}/`))) {
+  if (
+    selectedConnectionId.value === connectionId &&
+    (selectedPath.value === path || selectedPath.value.startsWith(`${path}/`))
+  ) {
     const newPath = parentPathOf(path) ? `${parentPathOf(path)}/${name}` : name;
     selectedPath.value = newPath + selectedPath.value.slice(path.length);
   }
@@ -1196,7 +1293,7 @@ const commitRename = async (database: string, path: string) => {
   message.success('文件夹已重命名');
 };
 
-const removeFolder = (database: string, path: string) => {
+const removeFolder = (connectionId: string, database: string, path: string) => {
   Modal.confirm({
     title: '删除文件夹',
     content: `确定删除文件夹「${leafName(path)}」及其中的子文件夹、数据表吗？`,
@@ -1210,7 +1307,10 @@ const removeFolder = (database: string, path: string) => {
         message.error(`删除失败：${(error as Error).message}`);
         return;
       }
-      if (selectedDatabase.value === database && (selectedPath.value === path || selectedPath.value.startsWith(`${path}/`))) {
+      if (
+        selectedConnectionId.value === connectionId &&
+        (selectedPath.value === path || selectedPath.value.startsWith(`${path}/`))
+      ) {
         selectedPath.value = parentPathOf(path);
       }
       await Promise.all([loadRows(), loadTree()]);
@@ -1229,12 +1329,13 @@ const onTreeMenu = (info: any, node: any) => {
     else if (info.key === 'delete') removeRow(row);
     return;
   }
+  const connectionId = String(node.connectionId ?? '');
   const database = String(node.database ?? '');
   const path = String(node.path ?? '');
   if (info.key === 'rename') {
-    startRename(database, path);
+    startRename(connectionId, database, path);
   } else if (info.key === 'delete') {
-    removeFolder(database, path);
+    removeFolder(connectionId, database, path);
   }
 };
 
@@ -1244,12 +1345,22 @@ const onConnectionChange = async (connectionId: string) => {
   createForm.tableName = undefined;
   createForm.schemaName = undefined;
   sourceTables.value = [];
+  sourceError.value = '';
   if (!connectionId) return;
+  sourceLoading.value = true;
   try {
     sourceTables.value = await dataSourceApi.sourceTables(connectionId);
   } catch (error) {
-    message.error(`读取源库表失败：${(error as Error).message}`);
+    sourceError.value = (error as Error).message;
+    message.error(`读取源库表失败：${sourceError.value}`);
+  } finally {
+    sourceLoading.value = false;
   }
+};
+
+/** 读取失败后手动重试，避免用户以为「源库一张表都没有」 */
+const reloadSourceTables = () => {
+  if (createForm.connectionId) void onConnectionChange(createForm.connectionId);
 };
 
 const onSourceTableChange = (value: string) => {
@@ -1258,18 +1369,19 @@ const onSourceTableChange = (value: string) => {
 };
 
 const openCreate = () => {
-  if (!selectedDatabase.value) {
-    message.warning('请先在左侧选中一个数据库，再新建数据表');
+  if (!selectedConnectionId.value || !selectedDatabase.value) {
+    message.warning('请先在左侧选中一个数据库连接，再新建数据表');
     return;
   }
   createForm.connectionId = '';
   createForm.tableName = undefined;
   createForm.schemaName = undefined;
   sourceTables.value = [];
+  sourceError.value = '';
   createFormRef.value?.clearValidate?.();
-  const connection = connectionByDatabase.value.get(selectedDatabase.value);
+  const connection = selectedConnection.value;
   if (!connection) {
-    message.warning(`数据库「${selectedDatabase.value}」还没有配置数据库连接`);
+    message.warning('选中的数据库连接不存在，请刷新后重试');
     return;
   }
   createForm.connectionId = connection.id;
@@ -1405,10 +1517,11 @@ const saveLibraryDictionary = async () => {
 };
 
 /** 从详情返回列表，可指定要定位到的数据库 / 目录 */
-const backToList = (database?: string, path?: string) => {
+const backToList = (row?: DataSourceTable, path?: string) => {
   detailTable.value = null;
-  if (database !== undefined) {
-    selectedDatabase.value = database;
+  if (row) {
+    selectedConnectionId.value = row.connectionId;
+    selectedDatabase.value = row.databaseName;
     selectedPath.value = path ?? '';
     page.value = 1;
   }
@@ -1746,3 +1859,21 @@ const detailFieldColumns: any[] = [
 void openLibraryDictionary;
 void openPermissions;
 </script>
+
+<style scoped>
+.srcTableState {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: rgba(26, 26, 26, 0.5);
+}
+.srcTableState.is-error {
+  color: #ff4d4f;
+}
+.srcTableOption {
+  display: block;
+}
+.srcTableOption.is-added {
+  color: rgba(26, 26, 26, 0.35);
+}
+</style>

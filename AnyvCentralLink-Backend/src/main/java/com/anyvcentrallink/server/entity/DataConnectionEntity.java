@@ -58,10 +58,6 @@ public class DataConnectionEntity {
     @Column(name = "account_set_name")
     private String accountSetName;
 
-    /** 表别名前缀（仅数据源数据生效）：如「金华亚虎」，表显示名 = 前缀 + 字典别名/表名 */
-    @Column(name = "table_prefix")
-    private String tablePrefix;
-
     private String status;
     private String creator;
     private String updatedAt;

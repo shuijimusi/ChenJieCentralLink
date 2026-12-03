@@ -119,7 +119,7 @@ export interface DataSourceTable {
   schemaName: string;
   tableName: string;
   displayName: string;
-  /** 展示名：连接「表别名设置」前缀 + 字典别名（后端计算） */
+  /** 展示名：数据库连接名称 + 字典别名（后端计算） */
   aliasName?: string;
   folder: string;
   pklPath: string;
@@ -319,8 +319,6 @@ export interface ConnectionItem {
   /** 账套编码 / 名称：同公司多账套（金华亚虎、罗赛特、泰国亚虎）靠它区分 */
   accountSetCode?: string;
   accountSetName?: string;
-  /** 表别名设置：仅数据源数据生效，表显示名 = 前缀 + 字典别名/表名 */
-  tablePrefix?: string;
   status: string;
   creator: string;
   updatedAt: string;
