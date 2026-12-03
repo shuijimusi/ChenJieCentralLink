@@ -3012,3 +3012,9 @@
 .lp-resourceLeft .lp-leftBtns {
   margin-bottom: 12px;
 }
+
+/* spec132: 行名默认占满；悬停时为 +/⋯ 让位，按钮带与行同色的纯背景 */
+.lp-treeNode{padding-right:0!important}
+.lp-treeBox .ant-tree-treenode:hover .lp-treeNode{padding-right:52px!important}
+.lp-treeAction{background:#f5f5f5!important;border-radius:3px}
+.lp-treeBox .ant-tree-treenode:has(.ant-tree-node-selected) .lp-treeAction{background:#e6f6ff!important}
