@@ -1,6 +1,10 @@
 <template>
   <PageShell :title="pageTitle">
     <template #actions>
+      <a-button v-if="view === 'tools'" @click="openApiKey">
+        <template #icon><CopyOutlined /></template>
+        MCP ApiKey
+      </a-button>
       <a-button @click="docOpen = true">
         <template #icon><FileTextOutlined /></template>
         技术文档
@@ -505,10 +509,10 @@
     </div>
 
     <div v-if="view === 'suggestions'" class="lp-resourceRight">
-      <div class="lp-crumb">自进化建议</div>
+      <div class="lp-crumb">自进化监控</div>
       <div class="lp-rightHeader">
         <div class="lp-resTitleRow">
-          <span class="lp-resTitle">自进化建议</span>
+          <span class="lp-resTitle">自进化监控</span>
           <span class="lp-resMeta">
             <span>建议 {{ suggestions.length }} 条</span>
           </span>
@@ -530,10 +534,10 @@
     </div>
 
     <div v-if="view === 'settings'" class="lp-resourceRight">
-      <div class="lp-crumb">全局参数</div>
+      <div class="lp-crumb">MCP参数配置</div>
       <div class="lp-rightHeader">
         <div class="lp-resTitleRow">
-          <span class="lp-resTitle">全局参数</span>
+          <span class="lp-resTitle">MCP参数配置</span>
           <span class="lp-resMeta">
             <span>参数 {{ settings.length }} 项</span>
           </span>
@@ -586,6 +590,29 @@
           style="font-family: Consolas, monospace; font-size: 13px; background: #fafafa"
         />
       </div>
+    </a-modal>
+
+    <a-modal v-model:open="apiKeyOpen" title="MCP ApiKey" :width="560" :footer="null">
+      <div
+        style="
+          margin: 8px 0 10px;
+          padding: 10px 12px;
+          background: #f5f7fa;
+          border-radius: 6px;
+          font-family: Consolas, monospace;
+          font-size: 13px;
+          word-break: break-all;
+        "
+      >
+        {{ apiKeyValue || '加载中…' }}
+      </div>
+      <div style="color: rgba(26, 26, 26, 0.6); line-height: 22px">
+        连接 MCP 服务时需在请求头携带 ApiKey；任一工具新增、修改、发布或下线都会刷新该 Key。
+      </div>
+      <a-space style="margin-top: 14px">
+        <a-button :disabled="!apiKeyValue" @click="copyApiKey">复制</a-button>
+        <a-button danger @click="refreshApiKey">重置 Key</a-button>
+      </a-space>
     </a-modal>
 
     <TechDocDrawer :open="docOpen" doc-id="mcp-tool" @close="docOpen = false" />
@@ -746,7 +773,7 @@ type LogSelection =
   | { key: string; kind: 'folder'; path: string }
   | { key: string; kind: 'tool'; toolName: string };
 
-/** 页签由左侧系统菜单驱动（工具管理 / 调用日志 / 自进化建议 / 全局参数） */
+/** 页签由左侧系统菜单驱动（工具管理 / 调用日志 / 自进化监控 / MCP参数配置） */
 const route = useRoute();
 const view = computed(() => {
   const path = route.path;
@@ -760,8 +787,8 @@ const view = computed(() => {
 const PAGE_TITLE: Record<string, string> = {
   tools: '工具管理',
   logs: '调用日志',
-  suggestions: '自进化建议',
-  settings: '全局参数',
+  suggestions: '自进化监控',
+  settings: 'MCP参数配置',
 };
 const pageTitle = computed(() => PAGE_TITLE[view.value] ?? '工具管理');
 
@@ -810,6 +837,47 @@ const tableSize = computed(() =>
   density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
 );
 const mcpEndpoint = `${window.location.origin}/mcp`;
+
+/** spec109：MCP ApiKey 从参数配置移到工具管理页，可查看、复制、重置。 */
+const apiKeyOpen = ref(false);
+const apiKeyValue = ref('');
+
+const loadApiKey = async () => {
+  try {
+    const data = await mcpKeyApi.get();
+    apiKeyValue.value = data.apiKey || '';
+  } catch (error) {
+    apiKeyValue.value = '';
+    message.error(`ApiKey 获取失败：${(error as Error).message}`);
+  }
+};
+
+const openApiKey = async () => {
+  apiKeyOpen.value = true;
+  if (!apiKeyValue.value) {
+    await loadApiKey();
+  }
+};
+
+const copyApiKey = async () => {
+  if (!apiKeyValue.value) return;
+  try {
+    await navigator.clipboard.writeText(apiKeyValue.value);
+    message.success('已复制 ApiKey');
+  } catch {
+    message.warning('浏览器不允许自动复制，请手动选中文本复制');
+  }
+};
+
+const refreshApiKey = async () => {
+  try {
+    const data = await mcpKeyApi.refresh();
+    apiKeyValue.value = data.apiKey || '';
+    message.success('ApiKey 已重置，请同步更新智能体侧配置');
+  } catch (error) {
+    message.error(`重置失败：${(error as Error).message}`);
+  }
+};
 
 /** 工具发生任何变化后 MCP ApiKey 会被刷新，直接弹窗告知新 Key。 */
 const notifyMcpApiKey = async (action: string) => {
@@ -910,7 +978,7 @@ const loadSuggestions = async () => {
   try {
     suggestions.value = await mcpApi.suggestions();
   } catch (error) {
-    message.error(`自进化建议加载失败：${(error as Error).message}`);
+    message.error(`自进化监控加载失败：${(error as Error).message}`);
   }
 };
 

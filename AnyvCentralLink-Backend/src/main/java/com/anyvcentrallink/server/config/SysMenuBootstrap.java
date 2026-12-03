@@ -50,8 +50,8 @@ public class SysMenuBootstrap implements ApplicationRunner {
         int mcpGroup = add(menus, mcp, "MCP管理", "M", "", "ApiOutlined", 1);
         add(menus, mcpGroup, "工具管理", "C", "/mcp-manage/tools", "ApiOutlined", 1);
         add(menus, mcpGroup, "调用日志", "C", "/mcp-manage/logs", "FileTextOutlined", 2);
-        add(menus, mcpGroup, "自进化建议", "C", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
-        add(menus, mcpGroup, "全局参数", "C", "/mcp-manage/settings", "SettingOutlined", 4);
+        add(menus, mcpGroup, "自进化监控", "C", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
+        add(menus, mcpGroup, "MCP参数配置", "C", "/mcp-manage/settings", "SettingOutlined", 4);
 
         int connector = add(menus, mcp, "连接器", "M", "", "LinkOutlined", 2);
         add(menus, connector, "连接器管理", "C", "/mcp-connect/bridges", "ApiOutlined", 1);
@@ -143,8 +143,11 @@ public class SysMenuBootstrap implements ApplicationRunner {
         int mcpGroup = ensureGroup(rootId, "MCP管理", "ApiOutlined", 1);
         ensurePlacedLeaf(mcpGroup, "工具管理", "/mcp-manage/tools", "ApiOutlined", 1);
         ensurePlacedLeaf(mcpGroup, "调用日志", "/mcp-manage/logs", "FileTextOutlined", 2);
-        ensurePlacedLeaf(mcpGroup, "自进化建议", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
-        ensurePlacedLeaf(mcpGroup, "全局参数", "/mcp-manage/settings", "SettingOutlined", 4);
+        ensurePlacedLeaf(mcpGroup, "自进化监控", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
+        ensurePlacedLeaf(mcpGroup, "MCP参数配置", "/mcp-manage/settings", "SettingOutlined", 4);
+        // spec109：自进化建议 → 自进化监控；全局参数 → MCP参数配置（已存在的库同样改名）
+        renameLeaf("/mcp-manage/suggestions", "自进化监控");
+        renameLeaf("/mcp-manage/settings", "MCP参数配置");
 
         int connector = ensureGroup(rootId, "连接器", "LinkOutlined", 2);
         ensurePlacedLeaf(connector, "连接器管理", "/mcp-connect/bridges", "ApiOutlined", 1);

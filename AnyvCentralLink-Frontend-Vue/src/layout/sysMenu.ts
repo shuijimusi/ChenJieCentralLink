@@ -184,8 +184,8 @@ export const fallbackNavs: NavItem[] = [
         items: [
           { key: '/mcp-manage/tools', label: '工具管理', icon: resolveIcon('ApiOutlined'), path: '/mcp-manage/tools' },
           { key: '/mcp-manage/logs', label: '调用日志', icon: resolveIcon('FileTextOutlined'), path: '/mcp-manage/logs' },
-          { key: '/mcp-manage/suggestions', label: '自进化建议', icon: resolveIcon('ThunderboltOutlined'), path: '/mcp-manage/suggestions' },
-          { key: '/mcp-manage/settings', label: '全局参数', icon: resolveIcon('SettingOutlined'), path: '/mcp-manage/settings' },
+          { key: '/mcp-manage/suggestions', label: '自进化监控', icon: resolveIcon('ThunderboltOutlined'), path: '/mcp-manage/suggestions' },
+          { key: '/mcp-manage/settings', label: 'MCP参数配置', icon: resolveIcon('SettingOutlined'), path: '/mcp-manage/settings' },
         ],
       },
       {

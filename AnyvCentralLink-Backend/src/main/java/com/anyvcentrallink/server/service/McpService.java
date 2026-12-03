@@ -302,7 +302,11 @@ public class McpService {
     }
 
     public List<SystemSettingEntity> settings() {
+        // spec109：这里只列 MCP 自身参数；org.*（企业初始化）、app-download.*（归应用下载管理）、
+        // mcp.api.key（已移到工具管理页展示）都不再出现在 MCP 参数配置里。
         return settingRepository.findAll().stream()
+                .filter(item -> item.getKey() != null && item.getKey().startsWith("mcp."))
+                .filter(item -> !"mcp.api.key".equals(item.getKey()))
                 .sorted(java.util.Comparator.comparing(SystemSettingEntity::getKey))
                 .toList();
     }
