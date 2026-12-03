@@ -233,7 +233,7 @@
         <a-form-item
           label="增量同步方式"
           name="syncMode"
-          extra="CDC 与订阅发布二选一；订阅发布统一走触发器变更订阅表，不再创建副本库/分发库。"
+          extra="CDC 与订阅发布二选一；订阅发布可选同库触发器，或由系统自动建副本库与分发库并开启事务复制。"
         >
           <a-radio-group v-model:value="form.syncMode">
             <a-radio-button value="CDC">CDC 变更捕获</a-radio-button>
@@ -241,6 +241,27 @@
           </a-radio-group>
         </a-form-item>
         <template v-if="syncModeValue === 'PUBSUB'">
+          <a-form-item
+            label="发布方式"
+            name="pubsubType"
+            extra="触发器：变更表与业务表同库；事务复制：系统自动创建副本库、分发库、发布与推送订阅，需要源库账号 sysadmin 权限且 SQLServerAgent 已启动。"
+          >
+            <a-radio-group v-model:value="form.pubsubType">
+              <a-radio-button value="SUB_TRIGGER">触发器</a-radio-button>
+              <a-radio-button value="SUB_REPLICATION">事务复制</a-radio-button>
+            </a-radio-group>
+          </a-form-item>
+          <template v-if="form.pubsubType === 'SUB_REPLICATION'">
+            <a-form-item label="副本库" name="replicaDatabase" extra="留空自动创建 anyvcentrallink_replica，每张表复制到该库的副本表">
+              <a-input v-model:value="form.replicaDatabase" placeholder="anyvcentrallink_replica" />
+            </a-form-item>
+            <a-form-item label="分发库" name="distributionDatabase" extra="留空自动创建 distribution；服务器已注册分发时沿用现有分发库">
+              <a-input v-model:value="form.distributionDatabase" placeholder="distribution" />
+            </a-form-item>
+            <a-form-item label="发布名称" name="publicationName" extra="留空自动命名 aclink_pub_库名，同一源库可复用">
+              <a-input v-model:value="form.publicationName" placeholder="aclink_pub_库名" />
+            </a-form-item>
+          </template>
           <a-form-item label="采集间隔（秒）" name="intervalSeconds">
             <a-input v-model:value="form.intervalSeconds" type="number" :min="1" placeholder="15" />
           </a-form-item>
@@ -548,6 +569,7 @@ const openCreate = () => {
     type: 'SQL Server',
     port: '1433',
     syncMode: 'CDC',
+    pubsubType: 'SUB_TRIGGER',
     intervalSeconds: 15,
     retentionDays: 7,
   });
@@ -661,17 +683,17 @@ const submit = async () => {
     return;
   }
   const values: Record<string, any> = { ...form };
-  const { intervalSeconds, retentionDays } = values;
+  const { intervalSeconds, retentionDays, replicaDatabase, distributionDatabase, publicationName } = values;
   delete values.intervalSeconds;
   delete values.retentionDays;
   delete values.replicaDatabase;
   delete values.distributionDatabase;
   delete values.publicationName;
-  delete values.pubsubType;
   const isPubsub = values.syncMode === 'PUBSUB';
+  if (!isPubsub) delete values.pubsubType;
   const syncOptions = {
     intervalSeconds,
-    ...(isPubsub ? { retentionDays } : {}),
+    ...(isPubsub ? { retentionDays, replicaDatabase, distributionDatabase, publicationName } : {}),
   };
   const connectionCategory = String(values.type || '').startsWith('金蝶') ? 'kingdee' : 'database';
   const payload = { ...values, category: connectionCategory, syncOptions: JSON.stringify(syncOptions) } as Partial<ConnectionItem>;

@@ -15,6 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -108,8 +109,7 @@ public class SubscriptionSyncService {
         try {
             switch (mode) {
                 case SyncMode.SUB_TRIGGER -> enableTrigger(entity, conn);
-                case SyncMode.SUB_REPLICATION -> throw new IllegalStateException(
-                        "已统一为单库模式：事务复制依赖副本库与分发库，已停用，请改用 CDC 或订阅发布（触发器）");
+                case SyncMode.SUB_REPLICATION -> enableReplication(entity, conn);
                 default -> enableCdc(entity, conn);
             }
         } catch (Exception e) {
@@ -137,11 +137,10 @@ public class SubscriptionSyncService {
         if (conn != null) {
             String mode = resolveMode(entity);
             try {
-                if (SyncMode.SUB_TRIGGER.equals(mode)) {
+                if (SyncMode.SUB_REPLICATION.equals(mode)) {
+                    dropReplication(entity, conn);
+                } else if (SyncMode.SUB_TRIGGER.equals(mode)) {
                     dropTrigger(entity, conn);
-                } else if (SyncMode.SUB_REPLICATION.equals(mode)) {
-                    // 单库模式：历史事务复制的副本库/分发库不再访问，避免连接第二个数据库。
-                    log.info("历史事务复制配置 {} 不再清理副本库，仅关闭本地状态", entity.getTableName());
                 }
             } catch (Exception e) {
                 log.warn("移除订阅对象失败 {}: {}", entity.getTableName(), e.getMessage());
@@ -160,8 +159,7 @@ public class SubscriptionSyncService {
         try {
             int affected = switch (mode) {
                 case SyncMode.SUB_TRIGGER -> pollTrigger(entity, conn);
-                case SyncMode.SUB_REPLICATION -> throw new IllegalStateException(
-                        "已统一为单库模式：历史事务复制（副本库/分发库）已停用，请在数据源表上重新启用 CDC 或订阅发布（触发器）");
+                case SyncMode.SUB_REPLICATION -> pollReplication(entity, conn);
                 default -> pollCdc(entity, conn);
             };
             ObjectNode node = state(entity);
@@ -449,22 +447,28 @@ public class SubscriptionSyncService {
         try (Connection c = jdbc.open(conn, sourceDb)) {
             String pk = resolveKey(entity, c, schema, table, "事务复制订阅");
             String server = jdbc.queryString(c, "SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128))");
-            ensureDistributor(c, distributionDb);
+
+            // 1) 分发服务器 + 分发库（不存在则自动创建）
+            distributionDb = ensureDistributor(c, distributionDb);
             try {
                 jdbc.execute(c, "EXEC master.dbo.sp_replicationdboption @dbname = N'" + jdbc.safeIdent(sourceDb)
                         + "', @optname = N'publish', @value = N'true'");
             } catch (Exception e) {
                 log.info("启用发布选项跳过: {}", rootMessage(e));
             }
+
+            // 2) 副本库 + 副本表 + 初始数据（结构按源表自动生成）
             ensureDatabase(c, replicaDb);
             String replicaTable = table;
             ensureReplicaTable(c, sourceDb, schema, table, replicaDb, replicaTable, pk);
             seedReplica(c, sourceDb, schema, table, replicaDb, replicaTable);
-            ensurePublication(c, distributionDb, publication, schema, table, replicaTable);
-            ensureSubscription(c, distributionDb, publication, table, server, replicaDb);
             entity.setPkField(pk);
 
-            // 副本侧用触发器变更订阅表承接复制流，保证更新/删除也能被感知
+            // 3) 发布 + 项目 + 推送订阅（此处不启动代理，先挂好触发器再开始投递，避免漏记变更）
+            ensurePublication(c, distributionDb, publication, schema, table, replicaTable);
+            ensureSubscription(c, distributionDb, publication, table, server, replicaDb);
+
+            // 4) 副本表触发器：把复制进来的增删改写入副本库变更表，供平台增量消费
             String logTable = SUB_PREFIX + truncateIdent(table, 100);
             String trigger = TRG_PREFIX + truncateIdent(table, 100);
             try (Connection replica = jdbc.open(conn, replicaDb)) {
@@ -485,6 +489,10 @@ public class SubscriptionSyncService {
                         + "        SELECT 'D', COUNT_BIG(*), (SELECT " + jdbc.quote(pk) + " FROM deleted FOR JSON PATH) FROM deleted;\n"
                         + "END");
             }
+
+            // 5) 触发器就绪后再启动分发代理
+            startDistributionJobs(c, publication);
+
             ObjectNode node = state(entity);
             node.put("enabled", true);
             node.put("mode", SyncMode.SUB_REPLICATION);
@@ -501,6 +509,10 @@ public class SubscriptionSyncService {
             rep.put("cursor", 0L);
             rep.put("retentionDays", retentionDays(conn));
             entity.setSyncState(node.toString());
+        } catch (Exception e) {
+            throw new IllegalStateException("启用事务复制失败：" + rootMessage(e)
+                    + "。事务复制需要源库账号具备 sysadmin 权限、SQL Server 已安装复制组件、SQLServerAgent 服务已启动；"
+                    + "副本库与分发库由系统自动创建，无需手工操作", e);
         }
     }
 
@@ -525,27 +537,58 @@ public class SubscriptionSyncService {
         }
     }
 
-    private void ensureDistributor(Connection c, String distributionDb) throws Exception {
+    /**
+     * 自动完成分发服务器 + 分发库。返回实际生效的分发库名：
+     * 服务器已注册分发时沿用已有分发库，避免和别的发布冲突。
+     */
+    private String ensureDistributor(Connection c, String requestedDistributionDb) throws Exception {
         String server = jdbc.queryString(c, "SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(128))");
-        boolean distributionExists = jdbc.queryString(c,
-                "SELECT name FROM sys.databases WHERE name = ?", distributionDb) != null;
-        if (!distributionExists) {
-            try {
-                jdbc.execute(c, "EXEC master.dbo.sp_adddistributor @distributor = N'" + jdbc.safeIdent(server) + "'");
-            } catch (Exception e) {
-                log.info("注册分发服务器跳过: {}", rootMessage(e));
+        String isDistributor = jdbc.queryString(c,
+                "SELECT CONVERT(varchar(2), is_distributor) FROM sys.servers WHERE server_id = 0");
+        String configuredDb = jdbc.queryString(c,
+                "SELECT distribution_db FROM sys.servers WHERE server_id = 0");
+        if ("1".equals(isDistributor)) {
+            if (configuredDb != null && !configuredDb.isBlank()) {
+                return configuredDb;
             }
-            jdbc.execute(c, "EXEC master.dbo.sp_adddistributiondb @database = N'" + jdbc.safeIdent(distributionDb)
-                    + "', @security_mode = 1");
+            return requestedDistributionDb;
+        }
+
+        jdbc.execute(c, "EXEC master.dbo.sp_adddistributor @distributor = N'" + jdbc.safeIdent(server) + "'");
+        boolean distributionExists = jdbc.queryString(c,
+                "SELECT name FROM sys.databases WHERE name = ?", requestedDistributionDb) != null;
+        if (!distributionExists) {
+            jdbc.execute(c, "EXEC master.dbo.sp_adddistributiondb @database = N'"
+                    + jdbc.safeIdent(requestedDistributionDb) + "', @security_mode = 1");
+        } else {
+            log.info("分发库 {} 已存在，直接注册发布服务器", requestedDistributionDb);
+        }
+
+        String workingDirectory = ensureSnapshotDirectory();
+        String publisherSql = "EXEC master.dbo.sp_adddistpublisher @publisher = N'" + jdbc.safeIdent(server)
+                + "', @distribution_db = N'" + jdbc.safeIdent(requestedDistributionDb)
+                + "', @security_mode = 1, @trusted = N'false', @publisher_type = N'MSSQLSERVER'";
+        if (workingDirectory != null) {
+            publisherSql += ", @working_directory = N'" + workingDirectory.replace("'", "''") + "'";
         }
         try {
-            jdbc.execute(c, "EXEC master.dbo.sp_adddistpublisher @publisher = N'" + jdbc.safeIdent(server)
-                    + "', @distribution_db = N'" + jdbc.safeIdent(distributionDb)
-                    + "', @security_mode = 1, @working_directory = N'" + SNAPSHOT_DIR
-                    + "', @trusted = N'false', @publisher_type = N'MSSQLSERVER'");
+            jdbc.execute(c, publisherSql);
         } catch (Exception e) {
             // 发布服务器已注册时 SQL Server 会报重复，直接继续
             log.info("注册发布服务器跳过: {}", rootMessage(e));
+        }
+        return requestedDistributionDb;
+    }
+
+    /** 复制快照工作目录：自动创建，失败时退回 SQL Server 默认目录。 */
+    private String ensureSnapshotDirectory() {
+        try {
+            Path dir = Path.of(SNAPSHOT_DIR);
+            Files.createDirectories(dir);
+            return dir.toString();
+        } catch (Exception e) {
+            log.info("创建复制快照目录失败，使用默认工作目录: {}", e.getMessage());
+            return null;
         }
     }
 
@@ -674,7 +717,6 @@ public class SubscriptionSyncService {
                 + ", @frequency_type = 4, @frequency_interval = 1, @frequency_subday = 4"
                 + ", @frequency_subday_interval = 5, @active_start_time_of_day = 0"
                 + ", @active_end_time_of_day = 235959, @enabled_for_syncmgr = N'false'");
-        startDistributionJobs(c, publication);
     }
 
     private String distributionTable(String distributionDb, String table) {
@@ -694,11 +736,19 @@ public class SubscriptionSyncService {
             log.debug("读取分发作业失败: {}", e.getMessage());
             return;
         }
+        if (jobs.isEmpty()) {
+            throw new IllegalStateException("未找到发布 " + publication + " 的分发代理作业，事务复制无法投递");
+        }
         for (String job : jobs) {
             try (PreparedStatement ps = c.prepareStatement("EXEC msdb.dbo.sp_start_job @job_name = ?")) {
                 ps.setString(1, job);
                 ps.execute();
             } catch (Exception e) {
+                String message = e.getMessage() == null ? "" : e.getMessage();
+                if (message.contains("SQLServerAgent") || message.contains("not currently running")
+                        || message.contains("未运行")) {
+                    throw new IllegalStateException("分发代理作业启动失败：SQLServerAgent 服务未运行，请先启动 SQL Server 代理");
+                }
                 log.info("启动分发作业 {} 失败（可稍后由 SQL Agent 自动调度）: {}", job, e.getMessage());
             }
         }

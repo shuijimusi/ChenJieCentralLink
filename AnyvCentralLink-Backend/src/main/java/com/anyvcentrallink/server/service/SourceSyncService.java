@@ -65,7 +65,18 @@ public class SourceSyncService {
         int affected = 0;
         try {
             DataConnectionEntity conn = jdbc.findConnection(entity.getConnectionId());
-            if ("FULL".equalsIgnoreCase(jobType)) {
+            boolean fullJob = "FULL".equalsIgnoreCase(jobType);
+            // 先开启增量再跑全量：增量从开启时刻开始记录，全量落盘后再把这段时间的变更合并进 pkl，
+            // 避免「全量完成到增量开启」之间产生的改动丢失（pkl 按主键覆盖，重复消费不会产生重复行）。
+            if (fullJob && !subscriptionSyncService.isEnabled(entity)) {
+                try {
+                    subscriptionSyncService.enable(entity);
+                    log.info("全量前置：已先开启增量 {}", subscriptionSyncService.resolveMode(entity));
+                } catch (Exception e) {
+                    log.info("全量前置开启增量失败，全量结束后重试: {}", e.getMessage());
+                }
+            }
+            if (fullJob) {
                 affected = fullSync(entity, conn);
             } else if (subscriptionSyncService.isEnabled(entity)) {
                 affected = subscriptionSyncService.poll(entity);
@@ -75,15 +86,15 @@ public class SourceSyncService {
             entity.setSyncStatus("success");
             entity.setLastError(null);
             entity.setLastSyncAt(TimeUtil.now());
-            if (affected > 0 || "FULL".equalsIgnoreCase(jobType)) {
+            if (affected > 0 || fullJob) {
                 entity.setRowCount((int) pklService.meta(pklService.resolve(entity.getDatabaseName(), entity.getTableName())).total());
             }
-            if (entity.getRowCount() == 0 && "FULL".equalsIgnoreCase(jobType)) {
+            if (entity.getRowCount() == 0 && fullJob) {
                 entity.setRowCount(affected);
             }
             tableRepository.save(entity);
             finishJob(job, "success", affected, null);
-            if ("FULL".equalsIgnoreCase(jobType)) {
+            if (fullJob) {
                 subscriptionSyncService.autoEnable(entity);
             }
         } catch (Exception e) {
