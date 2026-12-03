@@ -156,8 +156,14 @@
         <a-form-item label="连接名称" name="name" :rules="[uniqueNameRule]">
           <a-input v-model:value="form.name" placeholder="请输入连接名称（用于区分数据库与表，不能重名）" />
         </a-form-item>
-        <a-form-item label="连接类型" name="type" :rules="[{ required: true, message: '请选择类型' }]">
-          <a-select v-model:value="form.type" show-search option-filter-prop="label" :options="typeOptions" />
+        <a-form-item label="连接类型" name="type" :rules="[{ required: true, message: '请选择连接类型' }]">
+          <a-radio-group v-model:value="form.type" class="conn-typeGrid">
+            <a-radio v-for="type in DB_TYPES" :key="type" :value="type">{{ type }}</a-radio>
+          </a-radio-group>
+          <div class="conn-typeSubLabel">金蝶第三方应用</div>
+          <a-radio-group v-model:value="form.type" class="conn-typeGrid">
+            <a-radio v-for="type in KINGDEE_TYPES" :key="type" :value="type">{{ type }}</a-radio>
+          </a-radio-group>
         </a-form-item>
         <a-form-item label="服务器地址" name="host" :rules="[{ required: true, message: '请输入地址' }]">
           <a-input v-model:value="form.host" placeholder="例如：127.0.0.1" />
@@ -295,24 +301,26 @@ import EmptyBlock from '../../components/live/EmptyBlock.vue';
 import TechDocDrawer from '../../components/TechDocDrawer.vue';
 import { connectionApi, dataSourceApi, type ConnectionItem } from '../../api';
 
+/** 连接类型：按附图顺序展示为 4 列单选按钮 */
 const DB_TYPES = [
   'SQL Server',
   'MySQL',
   'Oracle',
+  'SQLite',
+  'MariaDB',
   'PostgreSQL',
-  '达梦',
   '人大金仓',
-  'ClickHouse',
-  'Doris',
-  'StarRocks',
-  'Hive',
-  'Spark SQL',
-  'MaxCompute',
-  'MongoDB',
-  'Redis',
+  '达梦',
   'DB2',
+  'DB2/AS400',
+  'SSAS',
+  'MongoDB',
+  'XZAPI',
+  'ODBC',
+  'InfluxDB',
+  'ElasticSearch',
   'SAP HANA',
-  'Greenplum',
+  '瀚高',
 ];
 
 const KINGDEE_TYPES = ['金蝶K3(SQL Server)', '金蝶云星空(SQL Server)', '金蝶EAS(Oracle)'];
@@ -371,40 +379,22 @@ const databaseLoading = ref(false);
 const fetchedDatabases = ref<string[]>([]);
 const databaseOpen = ref(false);
 const databaseQuery = ref('');
-let databaseSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
-const clearDatabaseSearchTimer = () => {
-  if (databaseSearchTimer) clearTimeout(databaseSearchTimer);
-  databaseSearchTimer = undefined;
-};
-
-/** 停止输入约 1000ms 后再展示候选，避免每输入一个字就弹出、选错库。 */
-const scheduleDatabaseOptions = () => {
-  clearDatabaseSearchTimer();
-  databaseOpen.value = false;
-  databaseSearchTimer = setTimeout(() => {
-    if (modalOpen.value) databaseOpen.value = true;
-  }, 1000);
-};
-
-/** 返回 false 阻止 Ant Design Vue 在搜索时立即打开候选层。 */
+/** 输入即打开候选并过滤，不再延迟 1 秒。 */
 const onDatabaseSearch = (value: string) => {
   databaseQuery.value = value;
-  scheduleDatabaseOptions();
-  return false;
+  databaseOpen.value = true;
+  return true;
 };
 
 const onDatabaseFocus = () => {
   databaseQuery.value = '';
-  scheduleDatabaseOptions();
+  databaseOpen.value = true;
 };
 
 const closeDatabaseOptions = () => {
-  clearDatabaseSearchTimer();
   databaseOpen.value = false;
 };
-
-/** 数据库候选列表滚轮降速已统一在 App.vue 全局处理，避免每页各写一套互相叠加。 */
 
 const dictStats = ref<{ tables: number; fields: number } | null>(null);
 const dictUploading = ref(false);
@@ -463,10 +453,6 @@ const databaseOptions = computed(() => {
     .map((value) => ({ label: value, value }));
 });
 
-const typeOptions = [
-  { label: '数据库', options: DB_TYPES.map((type) => ({ label: type, value: type })) },
-  { label: '金蝶第三方应用', options: KINGDEE_TYPES.map((type) => ({ label: type, value: type })) },
-];
 const typeFilterOptions = [
   { label: '全部', value: 'all' },
   ...[...DB_TYPES, ...KINGDEE_TYPES].map((type) => ({ label: type, value: type })),
@@ -663,9 +649,7 @@ const onDragStart = (event: MouseEvent) => {
 onMounted(() => document.addEventListener('mousedown', onDragStart));
 onBeforeUnmount(() => {
   document.removeEventListener('mousedown', onDragStart);
-  document.removeEventListener('wheel', onDatabaseDropdownWheel, { capture: true });
   onDragEnd();
-  clearDatabaseSearchTimer();
 });
 
 const submit = async () => {
@@ -819,6 +803,26 @@ body:has(.conn-edit-dialog) .lp-tableWrap {
   margin-top: 2px;
   font-size: 11px;
   line-height: 16px;
+}
+
+/* 连接类型：4 列单选按钮组 */
+.conn-typeGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 12px;
+  width: 100%;
+}
+
+.conn-typeGrid .ant-radio-wrapper {
+  margin-inline-end: 0;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.conn-typeSubLabel {
+  margin: 8px 0 6px;
+  font-size: 12px;
+  color: rgba(26, 26, 26, 0.45);
 }
 
 .conn-inline {
