@@ -174,7 +174,7 @@ export const fallbackNavs: NavItem[] = [
   },
   {
     key: 'nav-mcp',
-    label: 'MCP管理',
+    label: '中控连接',
     path: '/mcp-manage/tools',
     icon: resolveIcon('ApiOutlined'),
     groups: [
@@ -186,6 +186,33 @@ export const fallbackNavs: NavItem[] = [
           { key: '/mcp-manage/logs', label: '调用日志', icon: resolveIcon('FileTextOutlined'), path: '/mcp-manage/logs' },
           { key: '/mcp-manage/suggestions', label: '自进化建议', icon: resolveIcon('ThunderboltOutlined'), path: '/mcp-manage/suggestions' },
           { key: '/mcp-manage/settings', label: '全局参数', icon: resolveIcon('SettingOutlined'), path: '/mcp-manage/settings' },
+        ],
+      },
+      {
+        key: 'g-connector',
+        label: '连接器',
+        items: [
+          { key: '/mcp-connect/bridges', label: '连接器管理', icon: resolveIcon('ApiOutlined'), path: '/mcp-connect/bridges' },
+          { key: '/mcp-connect/connections', label: '数据连接', icon: resolveIcon('DatabaseOutlined'), path: '/mcp-connect/connections' },
+          { key: '/mcp-connect/jobs', label: '定时任务', icon: resolveIcon('ClockCircleOutlined'), path: '/mcp-connect/jobs' },
+          { key: '/mcp-connect/streams', label: '连接流', icon: resolveIcon('SwapOutlined'), path: '/mcp-connect/streams' },
+        ],
+      },
+      {
+        key: 'g-param',
+        label: '参数管理',
+        items: [
+          { key: '/mcp-connect/platform', label: '开放平台', icon: resolveIcon('ApiOutlined'), path: '/mcp-connect/platform' },
+          { key: '/mcp-connect/properties', label: '全局参数', icon: resolveIcon('SettingOutlined'), path: '/mcp-connect/properties' },
+        ],
+      },
+      {
+        key: 'g-third',
+        label: '第三方连接',
+        items: [
+          { key: '/mcp-connect/triggers', label: '消息触发', icon: resolveIcon('SwapOutlined'), path: '/mcp-connect/triggers' },
+          { key: '/mcp-connect/bots', label: '机器人配置', icon: resolveIcon('SoundOutlined'), path: '/mcp-connect/bots' },
+          { key: '/mcp-connect/oa-etl', label: 'OA ETL', icon: resolveIcon('SwapOutlined'), path: '/mcp-connect/oa-etl' },
         ],
       },
     ],

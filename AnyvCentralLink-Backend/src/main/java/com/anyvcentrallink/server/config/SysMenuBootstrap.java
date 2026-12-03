@@ -56,16 +56,17 @@ public class SysMenuBootstrap implements ApplicationRunner {
         int connector = add(menus, mcp, "连接器", "M", "", "LinkOutlined", 2);
         add(menus, connector, "连接器管理", "C", "/mcp-connect/bridges", "ApiOutlined", 1);
         add(menus, connector, "数据连接", "C", "/mcp-connect/connections", "DatabaseOutlined", 2);
-        add(menus, connector, "定时任务", "C", "/mcp-connect/jobs", "ClockCircleOutlined", 4);
-        add(menus, connector, "连接流", "C", "/mcp-connect/streams", "SwapOutlined", 5);
-        add(menus, connector, "全局参数", "C", "/mcp-connect/properties", "SettingOutlined", 6);
+        add(menus, connector, "定时任务", "C", "/mcp-connect/jobs", "ClockCircleOutlined", 3);
+        add(menus, connector, "连接流", "C", "/mcp-connect/streams", "SwapOutlined", 4);
 
-        int messageGroup = add(menus, mcp, "消息与机器人", "M", "", "SoundOutlined", 3);
-        add(menus, messageGroup, "消息触发", "C", "/mcp-connect/triggers", "SwapOutlined", 1);
-        add(menus, messageGroup, "机器人配置", "C", "/mcp-connect/bots", "SoundOutlined", 2);
+        int paramGroup = add(menus, mcp, "参数管理", "M", "", "SettingOutlined", 3);
+        add(menus, paramGroup, "开放平台", "C", "/mcp-connect/platform", "ApiOutlined", 1);
+        add(menus, paramGroup, "全局参数", "C", "/mcp-connect/properties", "SettingOutlined", 2);
 
-        add(menus, mcp, "开放平台", "C", "/mcp-connect/platform", "ApiOutlined", 4);
-        add(menus, mcp, "OA ETL", "C", "/mcp-connect/oa-etl", "SwapOutlined", 5);
+        int thirdGroup = add(menus, mcp, "第三方连接", "M", "", "SoundOutlined", 4);
+        add(menus, thirdGroup, "消息触发", "C", "/mcp-connect/triggers", "SwapOutlined", 1);
+        add(menus, thirdGroup, "机器人配置", "C", "/mcp-connect/bots", "SoundOutlined", 2);
+        add(menus, thirdGroup, "OA ETL", "C", "/mcp-connect/oa-etl", "SwapOutlined", 3);
 
         int settings = add(menus, 0, "系统管理", "M", "/settings", "SettingOutlined", 4);
         add(menus, settings, "系统概览", "C", "/settings/overview", "HomeOutlined", 1);
@@ -119,7 +120,11 @@ public class SysMenuBootstrap implements ApplicationRunner {
         backfillPerms();
     }
 
-    /** 中控连接（spec38）：根菜单改名并置首，补齐连接器 / 消息与机器人 / 开放平台 / OA ETL / 企业门户分组。 */
+    /**
+     * 中控连接（spec38 / spec108）：保留顶级入口，内部按分组重排 ——
+     * MCP管理四页置首 → 连接器 → 参数管理（开放平台 + 全局参数）→ 第三方连接（消息触发 / 机器人配置 / OA ETL）。
+     * 根下不再挂裸叶子，左侧原本自动生成的「中控连接」分组因此取消。
+     */
     private void ensureConnectNav() {
         SysMenuEntity root = repo.findFirstByPath("/mcp-manage").orElse(null);
         if (root == null) {
@@ -136,26 +141,72 @@ public class SysMenuBootstrap implements ApplicationRunner {
 
         int rootId = root.getMenuId();
         int mcpGroup = ensureGroup(rootId, "MCP管理", "ApiOutlined", 1);
-        ensureLeaf(mcpGroup, "工具管理", "/mcp-manage/tools", "ApiOutlined", 1);
-        ensureLeaf(mcpGroup, "调用日志", "/mcp-manage/logs", "FileTextOutlined", 2);
-        ensureLeaf(mcpGroup, "自进化建议", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
-        ensureLeaf(mcpGroup, "全局参数", "/mcp-manage/settings", "SettingOutlined", 4);
+        ensurePlacedLeaf(mcpGroup, "工具管理", "/mcp-manage/tools", "ApiOutlined", 1);
+        ensurePlacedLeaf(mcpGroup, "调用日志", "/mcp-manage/logs", "FileTextOutlined", 2);
+        ensurePlacedLeaf(mcpGroup, "自进化建议", "/mcp-manage/suggestions", "ThunderboltOutlined", 3);
+        ensurePlacedLeaf(mcpGroup, "全局参数", "/mcp-manage/settings", "SettingOutlined", 4);
 
         int connector = ensureGroup(rootId, "连接器", "LinkOutlined", 2);
-        ensureLeaf(connector, "连接器管理", "/mcp-connect/bridges", "ApiOutlined", 1);
-        ensureLeaf(connector, "数据连接", "/mcp-connect/connections", "DatabaseOutlined", 2);
-        ensureLeaf(connector, "定时任务", "/mcp-connect/jobs", "ClockCircleOutlined", 4);
-        ensureLeaf(connector, "连接流", "/mcp-connect/streams", "SwapOutlined", 5);
-        ensureLeaf(connector, "全局参数", "/mcp-connect/properties", "SettingOutlined", 6);
+        ensurePlacedLeaf(connector, "连接器管理", "/mcp-connect/bridges", "ApiOutlined", 1);
+        ensurePlacedLeaf(connector, "数据连接", "/mcp-connect/connections", "DatabaseOutlined", 2);
+        ensurePlacedLeaf(connector, "定时任务", "/mcp-connect/jobs", "ClockCircleOutlined", 3);
+        ensurePlacedLeaf(connector, "连接流", "/mcp-connect/streams", "SwapOutlined", 4);
         // spec86：「作业调度」改名为「定时任务」，已存在的库同样改名
         renameLeaf("/mcp-connect/jobs", "定时任务");
 
-        int messageGroup = ensureGroup(rootId, "消息与机器人", "SoundOutlined", 3);
-        ensureLeaf(messageGroup, "消息触发", "/mcp-connect/triggers", "SwapOutlined", 1);
-        ensureLeaf(messageGroup, "机器人配置", "/mcp-connect/bots", "SoundOutlined", 2);
+        // spec108：开放平台与连接器下的全局参数合并为「参数管理」，排在连接器之后
+        int paramGroup = ensureGroup(rootId, "参数管理", "SettingOutlined", 3);
+        ensurePlacedLeaf(paramGroup, "开放平台", "/mcp-connect/platform", "ApiOutlined", 1);
+        ensurePlacedLeaf(paramGroup, "全局参数", "/mcp-connect/properties", "SettingOutlined", 2);
 
-        ensureLeaf(rootId, "开放平台", "/mcp-connect/platform", "ApiOutlined", 4);
-        ensureLeaf(rootId, "OA ETL", "/mcp-connect/oa-etl", "SwapOutlined", 5);
+        // spec108：消息与机器人改名为第三方连接，并接收 OA ETL
+        int thirdGroup = ensureRenamedGroup(rootId, "消息与机器人", "第三方连接", "SoundOutlined", 4);
+        ensurePlacedLeaf(thirdGroup, "消息触发", "/mcp-connect/triggers", "SwapOutlined", 1);
+        ensurePlacedLeaf(thirdGroup, "机器人配置", "/mcp-connect/bots", "SoundOutlined", 2);
+        ensurePlacedLeaf(thirdGroup, "OA ETL", "/mcp-connect/oa-etl", "SwapOutlined", 3);
+    }
+
+    /** 叶子不存在则新建，已存在则移动到指定分组并设定顺序。 */
+    private void ensurePlacedLeaf(int parentId, String name, String path, String icon, int order) {
+        if (repo.findFirstByPath(path).isEmpty()) {
+            add(new ArrayList<>(), parentId, name, "C", path, icon, order);
+            return;
+        }
+        repo.findFirstByPath(path).ifPresent(menu -> {
+            boolean changed = false;
+            if (menu.getParentId() == null || !menu.getParentId().equals(parentId)) {
+                menu.setParentId(parentId);
+                changed = true;
+            }
+            if (menu.getOrderNum() == null || !menu.getOrderNum().equals(order)) {
+                menu.setOrderNum(order);
+                changed = true;
+            }
+            if (changed) {
+                repo.save(menu);
+            }
+        });
+    }
+
+    /** 旧名分组原地改名（如 消息与机器人 → 第三方连接）；不存在时按新名新建。 */
+    private int ensureRenamedGroup(int parentId, String legacyName, String newName, String icon, int order) {
+        SysMenuEntity legacy = findGroup(legacyName, parentId);
+        if (legacy == null) {
+            return ensureGroup(parentId, newName, icon, order);
+        }
+        boolean changed = false;
+        if (!newName.equals(legacy.getMenuName())) {
+            legacy.setMenuName(newName);
+            changed = true;
+        }
+        if (legacy.getOrderNum() == null || !legacy.getOrderNum().equals(order)) {
+            legacy.setOrderNum(order);
+            changed = true;
+        }
+        if (changed) {
+            repo.save(legacy);
+        }
+        return legacy.getMenuId();
     }
 
     /** 按路径把已有菜单改成指定名称（spec86：作业调度 → 定时任务）。 */

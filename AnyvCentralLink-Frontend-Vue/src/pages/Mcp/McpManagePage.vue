@@ -1,5 +1,5 @@
 <template>
-  <PageShell title="MCP管理">
+  <PageShell :title="pageTitle">
     <template #actions>
       <a-button @click="docOpen = true">
         <template #icon><FileTextOutlined /></template>
@@ -755,6 +755,15 @@ const view = computed(() => {
   if (path.endsWith('/settings')) return 'settings';
   return 'tools';
 });
+
+/** spec108：四个页面左上角标题各自用自己的名字，不再统一显示「MCP管理」。 */
+const PAGE_TITLE: Record<string, string> = {
+  tools: '工具管理',
+  logs: '调用日志',
+  suggestions: '自进化建议',
+  settings: '全局参数',
+};
+const pageTitle = computed(() => PAGE_TITLE[view.value] ?? '工具管理');
 
 const rows = ref<McpTool[]>([]);
 const total = ref(0);
