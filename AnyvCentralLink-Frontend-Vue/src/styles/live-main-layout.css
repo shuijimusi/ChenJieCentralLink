@@ -11,3 +11,5 @@
 /* spec127: 去掉左栏顶部 8px 内边距（sticky 会按内容盒顶部吸附，负 margin 无效） */
 ._siderContainer_gj45m_225{padding-top:0!important}
 ._siderContainer_gj45m_225 .ant-layout-sider-children{padding-top:0!important;padding-bottom:0!important}
+/* spec127: “数据中心”小字下移 4px，盒子总高不变，保证“企业数据”行位置不动 */
+._siderContainer_gj45m_225 .ant-menu-item-group:first-child .ant-menu-item-group-title{height:22px!important;padding-top:8px!important;padding-bottom:0!important;line-height:14px!important}
