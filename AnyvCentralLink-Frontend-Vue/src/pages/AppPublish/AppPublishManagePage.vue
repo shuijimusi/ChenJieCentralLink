@@ -147,6 +147,73 @@
       </div>
 
       <div class="lp-resourceRight">
+        <template v-if="detailApp">
+          <div class="lp-crumb">
+            <span class="lp-link" @click="closeDetail">全部应用</span>
+            <template v-if="detailApp.folder">
+              <span style="margin: 0 4px">/</span>
+              <span style="color: var(--lp-text-secondary)">{{ detailApp.folder }}</span>
+            </template>
+            <span style="margin: 0 4px">/</span>
+            <span>{{ detailApp.name }}</span>
+          </div>
+          <div class="lp-rightHeader">
+            <div class="lp-resTitleRow">
+              <span class="lp-resTitle">
+                <AppstoreOutlined :style="{ color: '#247fff', fontSize: '16px' }" />
+                {{ detailApp.name }}
+              </span>
+              <span class="lp-resMeta">
+                <span>{{ detailApp.code || '未设置编码' }}</span>
+                <span>
+                  {{ detailApp.routeName ? `/publish/${detailApp.routeName}/${detailApp.id}` : '未设置发布路由' }}
+                </span>
+                <span>{{ detailApp.databaseName || '未绑定数据库' }}</span>
+                <span>负责人 {{ detailApp.owner || '-' }}</span>
+                <span>{{ STATUS_META[detailApp.status]?.text || detailApp.status }}</span>
+              </span>
+            </div>
+            <div class="lp-rightHeaderRight">
+              <a-button @click="closeDetail">返回列表</a-button>
+              <a-button v-if="detailApp.status === 'published'" @click="showApiKey(detailApp)">查看ApiKey</a-button>
+              <a-button type="primary" @click="editFromDetail">编辑</a-button>
+              <a-button v-if="detailApp.status === 'published'" @click="unpublishFromDetail">取消发布</a-button>
+              <a-button v-else type="primary" @click="publishFromDetail">发布</a-button>
+              <a-button danger @click="removeFromDetail">删除</a-button>
+            </div>
+          </div>
+          <div style="padding-top: 12px; overflow: auto">
+            <a-descriptions bordered :column="2" size="middle">
+              <a-descriptions-item label="应用名称">{{ detailApp.name }}</a-descriptions-item>
+              <a-descriptions-item label="应用编码">{{ detailApp.code || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="发布路由">{{ detailApp.routeName || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="绑定数据库">{{ detailApp.databaseName || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="所属目录">{{ detailApp.folder || '全部应用' }}</a-descriptions-item>
+              <a-descriptions-item label="负责人">{{ detailApp.owner || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="状态">
+                <a-tag :color="STATUS_META[detailApp.status]?.color">
+                  {{ STATUS_META[detailApp.status]?.text || detailApp.status }}
+                </a-tag>
+              </a-descriptions-item>
+              <a-descriptions-item label="返回行数">{{ detailApp.previewRows }}</a-descriptions-item>
+              <a-descriptions-item label="创建时间">{{ detailApp.createdAt || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="发布时间">{{ detailApp.publishedAt || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="ApiKey更新时间">{{ detailApp.apiKeyUpdatedAt || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="更新时间">{{ detailApp.updatedAt || '-' }}</a-descriptions-item>
+              <a-descriptions-item label="对外地址" :span="2">
+                <span v-if="detailPublishUrl" class="lp-link" @click="copyText(detailPublishUrl)">
+                  {{ detailPublishUrl }}
+                </span>
+                <span v-else style="color: rgba(26, 26, 26, 0.3)">未发布</span>
+              </a-descriptions-item>
+              <a-descriptions-item label="描述" :span="2">{{ detailApp.description || '-' }}</a-descriptions-item>
+            </a-descriptions>
+            <div style="margin-top: 12px">
+              <a-button :loading="previewing" @click="openDetailPreview">查看页面内容</a-button>
+            </div>
+          </div>
+        </template>
+        <template v-else>
         <div class="lp-crumb">
           <span class="lp-link" @click="selectFolder('all')">全部应用</span>
           <span v-for="(seg, index) in breadcrumb" :key="breadcrumb.slice(0, index + 1).join('/')">
@@ -371,6 +438,7 @@
             :total-text="`共 ${total} 项数据`"
           />
         </div>
+        </template>
       </div>
     </div>
 
@@ -409,6 +477,23 @@
           <span class="lp-moveName" :title="path">{{ leafName(path) }}</span>
         </div>
       </div>
+    </a-modal>
+
+    <a-modal
+      :open="detailPreviewOpen"
+      title="页面内容预览"
+      :width="1000"
+      :footer="null"
+      @cancel="detailPreviewOpen = false"
+    >
+      <iframe
+        v-if="previewHtml"
+        title="应用页面内容"
+        :srcdoc="previewHtml"
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        style="width: 100%; height: 70vh; border: 0"
+      />
+      <a-empty v-else :description="previewing ? '正在渲染…' : '暂无页面内容'" />
     </a-modal>
 
     <TechDocDrawer :open="docOpen" doc-id="app-html" @close="docOpen = false" />
@@ -572,6 +657,8 @@ const moveTo = ref('');
 const moveKeyword = ref('');
 
 const editing = ref<AppItem | null>(null);
+const detailApp = ref<AppItem | null>(null);
+const detailPreviewOpen = ref(false);
 const isNew = ref(false);
 const saving = ref(false);
 const previewHtml = ref('');
@@ -596,6 +683,11 @@ const sortedRows = computed(() => {
 });
 const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
 const permTableOptions = computed(() => permTables.value.map((item) => ({ label: item, value: item })));
+const detailPublishUrl = computed(() => {
+  const app = detailApp.value;
+  if (!app || app.status !== 'published' || !app.routeName) return '';
+  return app.publishUrl || `/publish/${app.routeName}/${app.id}`;
+});
 
 const refresh = () => (reloadKey.value += 1);
 
@@ -720,6 +812,7 @@ const selectFolder = (path: string) => {
   selectedFolder.value = path;
   page.value = 1;
   editing.value = null;
+  detailApp.value = null;
   isNew.value = false;
   previewHtml.value = '';
   if (path !== 'all') {
@@ -910,6 +1003,65 @@ const closeEditor = () => {
   editing.value = null;
   isNew.value = false;
   previewHtml.value = '';
+};
+
+/** 打开应用详情（只读），列表与详情二选一，不加载编辑表单 */
+const openDetail = async (record: AppItem) => {
+  editing.value = null;
+  isNew.value = false;
+  previewHtml.value = '';
+  detailApp.value = record;
+  try {
+    detailApp.value = await appApi.get(record.id);
+  } catch (error) {
+    message.error(`加载应用详情失败：${(error as Error).message}`);
+  }
+};
+
+const closeDetail = () => {
+  detailApp.value = null;
+  detailPreviewOpen.value = false;
+  previewHtml.value = '';
+};
+
+const editFromDetail = () => {
+  const app = detailApp.value;
+  if (!app) return;
+  detailApp.value = null;
+  openEditorSafely(app);
+};
+
+const reloadDetail = async () => {
+  if (!detailApp.value) return;
+  try {
+    detailApp.value = await appApi.get(detailApp.value.id);
+  } catch {
+    /* 刷新详情失败时保留当前数据 */
+  }
+};
+
+const publishFromDetail = async () => {
+  if (!detailApp.value) return;
+  await publish(detailApp.value);
+  await reloadDetail();
+};
+
+const unpublishFromDetail = async () => {
+  if (!detailApp.value) return;
+  await unpublish(detailApp.value);
+  await reloadDetail();
+};
+
+const removeFromDetail = async () => {
+  if (!detailApp.value) return;
+  if (await remove(detailApp.value)) detailApp.value = null;
+};
+
+/** 详情里不直接渲染页面 HTML，改为弹窗预览，避免样式污染 */
+const openDetailPreview = () => {
+  if (!detailApp.value) return;
+  detailPreviewOpen.value = true;
+  refreshPreview(detailApp.value);
 };
 
 const patch = (value: Partial<AppItem>) => {
@@ -1103,8 +1255,10 @@ const remove = async (record: AppItem) => {
     await appApi.remove(record.id);
     message.success('已删除');
     refresh();
+    return true;
   } catch (error) {
     message.error((error as Error).message);
+    return false;
   }
 };
 
@@ -1199,7 +1353,7 @@ const columns = [
     width: 260,
     customRender: ({ text, record }: any) =>
       h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
-        h('span', { class: 'lp-tableName', onClick: () => openEditorSafely(record) }, text),
+        h('span', { class: 'lp-tableName', onClick: () => openDetail(record) }, text),
         h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.code),
       ]),
   },
@@ -1307,7 +1461,7 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const node = info?.node?.dataRef ?? info?.node ?? {};
   if (node.type === 'app' && node.appId) {
     const app = allApps.value.find((item) => item.id === node.appId);
-    if (app) openEditorSafely(app);
+    if (app) openDetail(app);
     return;
   }
   const key = String(node.key ?? '');

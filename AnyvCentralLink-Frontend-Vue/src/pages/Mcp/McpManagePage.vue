@@ -316,78 +316,160 @@
         </div>
 
         <div class="lp-resourceRight">
-          <div class="lp-crumb">
-            <span class="lp-link" @click="selectFolder('all')">全部工具</span>
-            <template v-if="selectedFolder !== 'all'">
-              <span v-for="(seg, index) in selectedFolder.split('/')" :key="selectedFolder.split('/').slice(0, index + 1).join('/')">
-                <span style="margin: 0 4px">/</span>
-                <span
-                  class="lp-link"
-                  @click="selectFolder(selectedFolder.split('/').slice(0, index + 1).join('/'))"
-                >
-                  {{ seg }}
+          <template v-if="detailTool">
+            <div class="lp-crumb">
+              <span class="lp-link" @click="closeDetail">全部工具</span>
+              <span style="margin: 0 4px">/</span>
+              <span v-if="detailTool.folder" class="lp-link" @click="openFolderFromDetail(detailTool.folder)">
+                {{ detailTool.folder }}
+              </span>
+              <span v-else style="color: var(--lp-text-secondary)">根目录</span>
+              <span style="margin: 0 4px">/</span>
+              <span>{{ detailTool.name }}</span>
+            </div>
+            <div class="lp-rightHeader">
+              <div class="lp-resTitleRow">
+                <span class="lp-resTitle">
+                  <ApiOutlined :style="{ color: '#3b82f6', fontSize: '18px' }" />
+                  {{ detailTool.name }}
                 </span>
-              </span>
-            </template>
-          </div>
-          <div class="lp-rightHeader">
-            <div class="lp-resTitleRow">
-              <span class="lp-resTitle">
-                <HomeFilled v-if="selectedFolder === 'all'" class="lp-homeIcon" />
-                <FolderFilled v-else class="lp-folderIcon" />
-                {{ selectedFolder === 'all' ? '全部工具' : leafName(selectedFolder) }}
+                <span class="lp-resMeta">
+                  <span>{{ detailTool.toolName }}</span>
+                  <span>{{ isSystemTool(detailTool) ? '系统工具' : '自定义' }}</span>
+                  <span>{{ statusTextOf(detailTool) }}</span>
+                  <span>会话 {{ detailTool.sessionTtlMinutes ?? '-' }} 分钟</span>
+                </span>
+              </div>
+              <div class="lp-rightHeaderRight">
+                <a-button @click="closeDetail">返回列表</a-button>
+                <a-button type="primary" @click="openEdit(detailTool)">
+                  <template #icon><EditOutlined /></template>
+                  编辑
+                </a-button>
+                <template v-if="detailTool.permanent">
+                  <a-button disabled>永久发布</a-button>
+                </template>
+                <template v-else>
+                  <a-button v-if="detailTool.status === 'published'" @click="unpublish(detailTool)">下线</a-button>
+                  <a-button v-else type="primary" ghost @click="publish(detailTool)">
+                    <template #icon><CloudUploadOutlined /></template>
+                    发布
+                  </a-button>
+                </template>
+                <a-button v-if="!detailTool.systemTool" danger @click="remove(detailTool)">删除</a-button>
+              </div>
+            </div>
+            <div class="lp-tableWrap" style="padding-top: 16px; overflow: auto">
+              <a-descriptions bordered :column="2" size="middle" :label-style="{ width: '160px' }">
+                <a-descriptions-item label="工具名称">{{ detailTool.name }}</a-descriptions-item>
+                <a-descriptions-item label="工具标识">{{ detailTool.toolName }}</a-descriptions-item>
+                <a-descriptions-item label="类型">{{ isSystemTool(detailTool) ? '系统工具' : '自定义工具' }}</a-descriptions-item>
+                <a-descriptions-item label="所属目录">{{ detailTool.folder || '根目录' }}</a-descriptions-item>
+                <a-descriptions-item label="状态">
+                  <a-tag :color="statusColorOf(detailTool)">{{ statusTextOf(detailTool) }}</a-tag>
+                </a-descriptions-item>
+                <a-descriptions-item label="版本">{{ detailTool.version }}</a-descriptions-item>
+                <a-descriptions-item label="超时（秒）">{{ detailTool.timeoutSeconds ?? '-' }}</a-descriptions-item>
+                <a-descriptions-item label="会话有效期（分钟）">{{ detailTool.sessionTtlMinutes ?? '-' }}</a-descriptions-item>
+                <a-descriptions-item label="预览行数">{{ detailTool.previewRows ?? '-' }}</a-descriptions-item>
+                <a-descriptions-item label="单元格字符上限">{{ detailTool.cellMaxChars ?? '-' }}</a-descriptions-item>
+                <a-descriptions-item label="调用自进化">{{ detailTool.selfEvolution ? '已开启' : '未开启' }}</a-descriptions-item>
+                <a-descriptions-item label="负责人">{{ detailTool.owner || '-' }}</a-descriptions-item>
+                <a-descriptions-item label="创建时间">{{ detailTool.createdAt || '-' }}</a-descriptions-item>
+                <a-descriptions-item label="更新时间">{{ detailTool.updatedAt || '-' }}</a-descriptions-item>
+                <a-descriptions-item label="说明" :span="2">{{ detailTool.description || '-' }}</a-descriptions-item>
+                <a-descriptions-item label="出参说明" :span="2">{{ detailTool.outputDesc || '-' }}</a-descriptions-item>
+                <a-descriptions-item label="参数 Schema（JSON）" :span="2">
+                  <pre
+                    style="margin: 0; max-height: 320px; overflow: auto; font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all"
+                  >{{ schemaTextOf(detailTool) || '（未定义）' }}</pre>
+                </a-descriptions-item>
+                <a-descriptions-item v-if="!detailTool.systemTool" label="工具脚本" :span="2">
+                  <a-space>
+                    <a-button size="small" @click="openScript(detailTool)">查看脚本</a-button>
+                    <span style="color: var(--lp-text-secondary); font-size: 12px">
+                      {{ detailTool.scriptContent?.trim() ? '脚本内容只读展示，不可在此执行' : '该工具暂无脚本内容' }}
+                    </span>
+                  </a-space>
+                </a-descriptions-item>
+              </a-descriptions>
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="lp-crumb">
+              <span class="lp-link" @click="selectFolder('all')">全部工具</span>
+              <template v-if="selectedFolder !== 'all'">
+                <span v-for="(seg, index) in selectedFolder.split('/')" :key="selectedFolder.split('/').slice(0, index + 1).join('/')">
+                  <span style="margin: 0 4px">/</span>
+                  <span
+                    class="lp-link"
+                    @click="selectFolder(selectedFolder.split('/').slice(0, index + 1).join('/'))"
+                  >
+                    {{ seg }}
+                  </span>
+                </span>
+              </template>
+            </div>
+            <div class="lp-rightHeader">
+              <div class="lp-resTitleRow">
+                <span class="lp-resTitle">
+                  <HomeFilled v-if="selectedFolder === 'all'" class="lp-homeIcon" />
+                  <FolderFilled v-else class="lp-folderIcon" />
+                  {{ selectedFolder === 'all' ? '全部工具' : leafName(selectedFolder) }}
+                </span>
+              </div>
+              <div v-if="selectedFolder !== 'all'" class="lp-rightHeaderRight">
+                <a-button @click="openFolderModal">
+                  <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
+                  新建文件夹
+                </a-button>
+                <a-button type="primary" @click="openCreate">
+                  <template #icon><PlusOutlined /></template>
+                  新建工具
+                </a-button>
+              </div>
+              <span class="lp-resMeta lp-resMetaBelow">
+                <span>文件夹 {{ folderPaths.length }} 个</span>
+                <span>工具 {{ currentToolCount }} 个</span>
               </span>
             </div>
-            <div v-if="selectedFolder !== 'all'" class="lp-rightHeaderRight">
-              <a-button @click="openFolderModal">
-                <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
-                新建文件夹
-              </a-button>
-              <a-button type="primary" @click="openCreate">
-                <template #icon><PlusOutlined /></template>
-                新建工具
-              </a-button>
+            <FilterBar>
+              <span class="lp-filterLabel">状态:</span>
+              <a-select
+                :value="statusFilter"
+                style="width: 150px"
+                :options="STATUS_OPTIONS"
+                @change="onStatusChange"
+              />
+              <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
+              <a-button type="text" style="padding-inline: 8px" @click="onToolReset">重置</a-button>
+              <button type="button" class="lp-iconBtn" @click="load">⟳ 刷新</button>
+              <div class="lp-spacer" />
+              <DensitySeg v-model:value="density" />
+            </FilterBar>
+            <div class="lp-tableWrap">
+              <a-table
+                class="lp-table"
+                row-key="id"
+                :size="tableSize"
+                :loading="loading"
+                :columns="columns"
+                :data-source="sortedRows"
+                :pagination="false"
+                :scroll="{ x: 1280, y: 'calc(100vh - 330px)' }"
+              >
+                <template #emptyText><EmptyBlock text="暂无 MCP 工具" /></template>
+              </a-table>
             </div>
-            <span class="lp-resMeta lp-resMetaBelow">
-              <span>文件夹 {{ folderPaths.length }} 个</span>
-              <span>工具 {{ currentToolCount }} 个</span>
-            </span>
-          </div>
-          <FilterBar>
-            <span class="lp-filterLabel">状态:</span>
-            <a-select
-              :value="statusFilter"
-              style="width: 150px"
-              :options="STATUS_OPTIONS"
-              @change="onStatusChange"
+            <TableFooter
+              :page="page"
+              :page-size="pageSize"
+              :total="total"
+              @update:page="onPageChange"
+              @update:page-size="onPageSizeChange"
             />
-            <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
-            <a-button type="text" style="padding-inline: 8px" @click="onToolReset">重置</a-button>
-            <button type="button" class="lp-iconBtn" @click="load">⟳ 刷新</button>
-            <div class="lp-spacer" />
-            <DensitySeg v-model:value="density" />
-          </FilterBar>
-          <div class="lp-tableWrap">
-            <a-table
-              class="lp-table"
-              row-key="id"
-              :size="tableSize"
-              :loading="loading"
-              :columns="columns"
-              :data-source="sortedRows"
-              :pagination="false"
-              :scroll="{ x: 1280, y: 'calc(100vh - 330px)' }"
-            >
-              <template #emptyText><EmptyBlock text="暂无 MCP 工具" /></template>
-            </a-table>
-          </div>
-          <TableFooter
-            :page="page"
-            :page-size="pageSize"
-            :total="total"
-            @update:page="onPageChange"
-            @update:page-size="onPageSizeChange"
-          />
+          </template>
         </div>
       </div>
     </template>
@@ -590,6 +672,12 @@
           style="font-family: Consolas, monospace; font-size: 13px; background: #fafafa"
         />
       </div>
+    </a-modal>
+
+    <a-modal v-model:open="scriptOpen" :title="scriptTarget ? `工具脚本 · ${scriptTarget.name}` : '工具脚本'" :width="820" :footer="null">
+      <pre
+        style="margin: 0; max-height: 60vh; overflow: auto; padding: 12px; background: #f7f8fa; border-radius: 6px; font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all"
+      >{{ scriptTarget?.scriptContent?.trim() || '（该工具暂无脚本内容）' }}</pre>
     </a-modal>
 
     <a-modal v-model:open="apiKeyOpen" title="MCP ApiKey" :width="560" :footer="null">
@@ -817,6 +905,11 @@ const editing = ref<McpTool | null>(null);
 const isNew = ref(false);
 const saving = ref(false);
 
+/** 工具详情态：点击工具树/名称进入详情，只有「编辑」才进编辑页 */
+const detailTool = ref<McpTool | null>(null);
+const scriptOpen = ref(false);
+const scriptTarget = ref<McpTool | null>(null);
+
 const testTarget = ref<McpTool | null>(null);
 const testParams = ref('{\n  "sessionId": "demo-session"\n}');
 const testResult = ref('');
@@ -935,11 +1028,21 @@ const applyListResult = (listResult: { list: McpTool[]; total: number }) => {
   total.value = listResult.total;
 };
 
+/** 数据刷新后把详情态同步为最新（发布/下线/编辑保存后状态与字段保持一致） */
+const syncDetailTool = () => {
+  if (!detailTool.value) return;
+  const id = detailTool.value.id;
+  const latest =
+    rows.value.find((item) => item.id === id) ?? allTools.value.find((item) => item.id === id);
+  if (latest) detailTool.value = latest;
+};
+
 const load = async () => {
   loading.value = true;
   try {
     const [, listResult] = await Promise.all([fetchTree(), fetchList()]);
     applyListResult(listResult);
+    syncDetailTool();
   } catch (error) {
     message.error(`MCP 工具加载失败：${(error as Error).message}`);
   } finally {
@@ -1091,6 +1194,7 @@ const highlightParts = (text: string, rawKeyword: string) => {
 };
 
 const selectFolder = (path: string) => {
+  detailTool.value = null;
   selectedFolder.value = path;
   page.value = 1;
   if (path === 'all') {
@@ -1231,6 +1335,7 @@ const removeFolder = (path: string) => {
 };
 
 const openCreate = () => {
+  detailTool.value = null;
   editing.value = { ...emptyTool(), folder: selectedFolder.value === 'all' ? '' : selectedFolder.value };
   isNew.value = true;
 };
@@ -1243,6 +1348,42 @@ const openEdit = (record: McpTool) => {
 const closeEditor = () => {
   editing.value = null;
   isNew.value = false;
+};
+
+const openDetail = (record: McpTool) => {
+  detailTool.value = record;
+};
+
+const closeDetail = () => {
+  detailTool.value = null;
+};
+
+const openFolderFromDetail = (folder: string) => {
+  detailTool.value = null;
+  selectFolder(folder);
+};
+
+const isSystemTool = (tool: McpTool) => Boolean(tool.systemTool || tool.toolType === 'system');
+
+const statusTextOf = (tool: McpTool) =>
+  tool.permanent ? '永久发布' : STATUS_META[tool.status]?.text || tool.status;
+
+const statusColorOf = (tool: McpTool) =>
+  tool.permanent ? 'success' : STATUS_META[tool.status]?.color;
+
+const schemaTextOf = (tool: McpTool) => {
+  const raw = tool.inputSchema;
+  if (!raw) return '';
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+};
+
+const openScript = (record: McpTool) => {
+  scriptTarget.value = record;
+  scriptOpen.value = true;
 };
 
 const setField = (key: keyof McpTool, value: any) => {
@@ -1345,6 +1486,7 @@ const remove = (record: McpTool) => {
       try {
         await mcpApi.remove(record.id);
         message.success('已删除');
+        if (detailTool.value?.id === record.id) detailTool.value = null;
         await load();
         await notifyMcpApiKey('工具已删除');
       } catch (error) {
@@ -1433,7 +1575,7 @@ const columns = [
     width: 240,
     customRender: ({ text, record }: any) =>
       h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
-        h('span', { class: 'lp-tableName', onClick: () => openEdit(record) }, text),
+        h('span', { class: 'lp-tableName', onClick: () => openDetail(record) }, text),
         h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.toolName),
       ]),
   },
@@ -1652,7 +1794,7 @@ const onToolTreeSelect = (_keys: (string | number)[], info: any) => {
   const node = info?.node?.dataRef ?? info?.node ?? {};
   if (node.type === 'tool' && node.toolId) {
     const tool = allTools.value.find((item) => item.id === node.toolId);
-    if (tool) openEdit(tool);
+    if (tool) openDetail(tool);
     return;
   }
   const key = String(node.key ?? '');

@@ -99,18 +99,28 @@ public class UserController {
     @PutMapping("/{id}")
     public UserEntity updateById(@PathVariable Integer id, @RequestBody UserEntity body) {
         UserEntity existing = repo.findById(id).orElseThrow(() -> notFound(id));
-        return repo.save(MergeUtil.copyNonNull(body, existing));
+        // MergeUtil 会直接改 existing，所以先记录合并前的身份标记
+        boolean wasBuiltinAdmin = existing.getUsername() != null
+                && ADMIN_USERNAME.equalsIgnoreCase(existing.getUsername().trim());
+        boolean wasAdmin = isAdminUser(existing);
+        UserEntity merged = MergeUtil.copyNonNull(body, existing);
+        guardUpdate(wasBuiltinAdmin, wasAdmin, merged);
+        return repo.save(merged);
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Integer id) {
+        UserEntity user = repo.findById(id).orElseThrow(() -> notFound(id));
+        guardDelete(user);
         repo.deleteById(id);
     }
 
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteByQuery(@RequestParam Integer id) {
+        UserEntity user = repo.findById(id).orElseThrow(() -> notFound(id));
+        guardDelete(user);
         repo.deleteById(id);
     }
 
@@ -126,5 +136,50 @@ public class UserController {
 
     private static ResponseStatusException notFound(Integer id) {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "用户不存在: " + id);
+    }
+
+    /** 内置 admin 用户名：不允许删除、不允许改名、不允许取消管理员角色。 */
+    private static final String ADMIN_USERNAME = "admin";
+    /** 平台管理员角色名（用户管理页「设为管理员」写入的值）。 */
+    private static final String ADMIN_ROLE = "管理员";
+
+    private boolean hasAdminRole(UserEntity user) {
+        return user.getRoles() != null && user.getRoles().stream()
+                .anyMatch(role -> role != null && ADMIN_ROLE.equals(role.trim()));
+    }
+
+    private boolean isAdminUser(UserEntity user) {
+        return (user.getUsername() != null && ADMIN_USERNAME.equalsIgnoreCase(user.getUsername().trim()))
+                || hasAdminRole(user);
+    }
+
+    private long adminCount() {
+        return repo.findAll().stream().filter(this::isAdminUser).count();
+    }
+
+    /** 删除前校验：admin 不可删；管理员角色用户至少要保留一个。 */
+    private void guardDelete(UserEntity user) {
+        if (user.getUsername() != null && ADMIN_USERNAME.equalsIgnoreCase(user.getUsername().trim())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "admin 用户不允许删除");
+        }
+        if (isAdminUser(user) && adminCount() <= 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "至少保留一个管理员用户");
+        }
+    }
+
+    /** 更新前校验：admin 不可改名、不可取消管理员角色；管理员角色至少要保留一个。 */
+    private void guardUpdate(boolean wasBuiltinAdmin, boolean wasAdmin, UserEntity merged) {
+        if (wasBuiltinAdmin) {
+            if (merged.getUsername() == null || !ADMIN_USERNAME.equalsIgnoreCase(merged.getUsername().trim())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "admin 用户不允许改名");
+            }
+            if (!hasAdminRole(merged)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "admin 用户不能取消管理员角色");
+            }
+            return;
+        }
+        if (wasAdmin && !isAdminUser(merged) && adminCount() <= 1) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "至少保留一个管理员用户");
+        }
     }
 }

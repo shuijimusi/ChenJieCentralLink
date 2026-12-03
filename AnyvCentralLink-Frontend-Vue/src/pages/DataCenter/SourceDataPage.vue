@@ -155,89 +155,170 @@
       </div>
 
       <div class="lp-resourceRight">
-        <div class="lp-crumb">
-          <span class="lp-link" @click="selectDatabase('')">所有数据源</span>
-          <span v-if="selectedDatabase">
+        <!-- 数据表详情 -->
+        <template v-if="detailTable">
+          <div class="lp-crumb">
+            <span class="lp-link" @click="detailTable = null">所有数据源</span>
             <span style="margin: 0 4px">/</span>
-            <span class="lp-link" @click="selectDatabasePath('')">{{ selectedDatabase }}</span>
-          </span>
-          <span v-for="(segment, index) in pathSegments" :key="pathSegments.slice(0, index + 1).join('/')">
+            <span class="lp-link" @click="backToList(detailTable.databaseName)">{{ detailTable.databaseName }}</span>
+            <template v-if="detailTable.folder">
+              <span style="margin: 0 4px">/</span>
+              <span class="lp-link" @click="backToList(detailTable.databaseName, detailTable.folder)">
+                {{ detailTable.folder }}
+              </span>
+            </template>
             <span style="margin: 0 4px">/</span>
-            <span class="lp-link" @click="selectDatabasePath(pathSegments.slice(0, index + 1).join('/'))">
-              {{ segment }}
+            <span>{{ tableDisplayName(detailTable) }}</span>
+          </div>
+          <div class="lp-rightHeader">
+            <div class="lp-resTitleRow">
+              <span class="lp-resTitle">
+                <TableOutlined style="color: #247fff" />
+                {{ tableDisplayName(detailTable) }}
+              </span>
+              <span class="lp-resMeta">
+                <span>数据库 {{ detailTable.databaseName }}</span>
+                <span>目录 {{ detailTable.folder || '根目录' }}</span>
+                <span>同步状态 {{ STATUS_META[detailTable.syncStatus]?.text || detailTable.syncStatus }}</span>
+                <span>字段 {{ detailPreviewColumns.length || detailTable.fieldCount }} 个</span>
+                <span>数据 {{ detailPreviewRows.length || detailTable.rowCount }} 行</span>
+              </span>
+            </div>
+            <div class="lp-rightHeaderRight">
+              <a-button @click="detailTable = null">返回列表</a-button>
+              <a-button @click="openDictionary(detailTable)">数据字典</a-button>
+              <a-button danger @click="removeRow(detailTable)">删除</a-button>
+            </div>
+          </div>
+          <a-tabs class="lp-previewTabs" :active-key="detailTab" @change="(key) => (detailTab = String(key))">
+            <a-tab-pane key="preview" tab="数据预览" />
+            <a-tab-pane key="fields" tab="数据字段" />
+          </a-tabs>
+          <div class="lp-tableWrap">
+            <template v-if="detailTab === 'preview'">
+              <EmptyBlock v-if="detailPreviewMissing" text="pkl 尚未生成，首次全量同步完成后可预览" />
+              <EmptyBlock v-else-if="detailError" :text="`数据加载失败：${detailError}`" />
+              <a-table
+                v-else
+                class="lp-table"
+                size="small"
+                :row-key="(_record, index) => String(index)"
+                :loading="detailLoading"
+                :columns="detailPreviewColumnsRender"
+                :data-source="detailPreviewRows"
+                :pagination="false"
+                :scroll="{ x: 'max-content', y: 'calc(100vh - 330px)' }"
+              >
+                <template #emptyText>
+                  <EmptyBlock text="暂无数据（SQL 数据表请先执行一次查询）" />
+                </template>
+              </a-table>
+              <div v-if="!detailPreviewMissing" style="margin-top: 8px; font-size: 12px; color: rgba(26, 26, 26, 0.45)">
+                预览最多展示 50 行，数据来自落盘 pkl。
+              </div>
+            </template>
+            <a-table
+              v-if="detailTab === 'fields'"
+              class="lp-table"
+              size="small"
+              row-key="fieldName"
+              :loading="detailLoading"
+              :columns="detailFieldColumns"
+              :data-source="detailFieldRows"
+              :pagination="false"
+              :scroll="{ y: 'calc(100vh - 330px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无字段信息" /></template>
+            </a-table>
+          </div>
+        </template>
+
+        <!-- 数据库 / 文件夹列表 -->
+        <template v-else>
+          <div class="lp-crumb">
+            <span class="lp-link" @click="selectDatabase('')">所有数据源</span>
+            <span v-if="selectedDatabase">
+              <span style="margin: 0 4px">/</span>
+              <span class="lp-link" @click="selectDatabasePath('')">{{ selectedDatabase }}</span>
             </span>
-          </span>
-        </div>
-        <div class="lp-rightHeader">
-          <div class="lp-resTitleRow">
-            <span class="lp-resTitle">
-              <FolderFilled v-if="selectedDatabase" class="lp-folderIcon" />
-              <HomeFilled v-else class="lp-homeIcon" />
-              {{ currentName }}
+            <span v-for="(segment, index) in pathSegments" :key="pathSegments.slice(0, index + 1).join('/')">
+              <span style="margin: 0 4px">/</span>
+              <span class="lp-link" @click="selectDatabasePath(pathSegments.slice(0, index + 1).join('/'))">
+                {{ segment }}
+              </span>
             </span>
           </div>
-          <div v-if="selectedDatabase" style="margin-left: auto; display: flex; gap: 8px; align-items: center">
-            <a-button @click="erOpen = true">
-              <template #icon><ApartmentOutlined /></template>
-              ER 图
+          <div class="lp-rightHeader">
+            <div class="lp-resTitleRow">
+              <span class="lp-resTitle">
+                <FolderFilled v-if="selectedDatabase" class="lp-folderIcon" />
+                <HomeFilled v-else class="lp-homeIcon" />
+                {{ currentName }}
+              </span>
+            </div>
+            <div v-if="selectedDatabase" style="margin-left: auto; display: flex; gap: 8px; align-items: center">
+              <a-button @click="erOpen = true">
+                <template #icon><ApartmentOutlined /></template>
+                ER 图
+              </a-button>
+            </div>
+            <span class="lp-resMeta lp-resMetaBelow">
+              <template v-if="selectedDatabase">
+                <span>文件夹 {{ subFolderCount }} 个</span>
+                <span>数据表 {{ total }} 张</span>
+              </template>
+              <template v-else>
+                <span>数据库 {{ databaseNames.length }} 个</span>
+                <span>数据表 {{ totalTables }} 张</span>
+              </template>
+            </span>
+          </div>
+
+          <FilterBar>
+            <span class="lp-filterLabel">表名:</span>
+            <a-input v-model:value="keyword" placeholder="请输入" allow-clear style="width: 200px" @change="page = 1" />
+            <span class="lp-filterLabel">同步状态:</span>
+            <a-select v-model:value="statusFilter" style="width: 140px" :options="statusOptions" @change="page = 1" />
+            <div class="lp-spacer" />
+            <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
+            <a-button
+              type="text"
+              style="padding-inline: 8px"
+              @click="
+                () => {
+                  keyword = '';
+                  statusFilter = 'all';
+                  page = 1;
+                }
+              "
+            >
+              重置
             </a-button>
+            <button type="button" class="lp-iconBtn" @click="refreshAll">⟳ 刷新</button>
+            <DensitySeg v-model:value="density" />
+          </FilterBar>
+
+          <div class="lp-tableWrap">
+            <a-table
+              class="lp-table"
+              row-key="id"
+              :size="size"
+              :loading="loading"
+              :columns="columns"
+              :data-source="filteredRows"
+              :pagination="false"
+              :scroll="{ x: 1680, y: 'calc(100vh - 340px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无数据源表，点击「新建数据表」从数据库连接接入" /></template>
+            </a-table>
           </div>
-          <span class="lp-resMeta lp-resMetaBelow">
-            <template v-if="selectedDatabase">
-              <span>文件夹 {{ subFolderCount }} 个</span>
-              <span>数据表 {{ total }} 张</span>
-            </template>
-            <template v-else>
-              <span>数据库 {{ databaseNames.length }} 个</span>
-              <span>数据表 {{ totalTables }} 张</span>
-            </template>
-          </span>
-        </div>
-
-        <FilterBar>
-          <span class="lp-filterLabel">表名:</span>
-          <a-input v-model:value="keyword" placeholder="请输入" allow-clear style="width: 200px" @change="page = 1" />
-          <span class="lp-filterLabel">同步状态:</span>
-          <a-select v-model:value="statusFilter" style="width: 140px" :options="statusOptions" @change="page = 1" />
-          <div class="lp-spacer" />
-          <a-button type="primary" style="min-width: 58px; padding-inline: 10px" @click="page = 1">查询</a-button>
-          <a-button
-            type="text"
-            style="padding-inline: 8px"
-            @click="
-              () => {
-                keyword = '';
-                statusFilter = 'all';
-                page = 1;
-              }
-            "
-          >
-            重置
-          </a-button>
-          <button type="button" class="lp-iconBtn" @click="refreshAll">⟳ 刷新</button>
-          <DensitySeg v-model:value="density" />
-        </FilterBar>
-
-        <div class="lp-tableWrap">
-          <a-table
-            class="lp-table"
-            row-key="id"
-            :size="size"
-            :loading="loading"
-            :columns="columns"
-            :data-source="filteredRows"
-            :pagination="false"
-            :scroll="{ x: 1680, y: 'calc(100vh - 340px)' }"
-          >
-            <template #emptyText><EmptyBlock text="暂无数据源表，点击「新建数据表」从数据库连接接入" /></template>
-          </a-table>
-        </div>
-        <TableFooter
-          v-model:page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :total-text="`共 ${total} 项数据`"
-        />
+          <TableFooter
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :total="total"
+            :total-text="`共 ${total} 项数据`"
+          />
+        </template>
       </div>
     </div>
 
@@ -284,25 +365,6 @@
           />
         </a-form-item>
       </a-form>
-    </a-modal>
-
-    <!-- 数据预览 -->
-    <a-modal :title="`数据预览 · ${previewTitle}`" :open="previewOpen" :footer="null" :width="960" @cancel="previewOpen = false">
-      <EmptyBlock v-if="previewMissing" text="pkl 尚未生成，首次全量同步完成后可预览" />
-      <div v-else class="lp-tableWrap" style="margin-top: 12px">
-        <a-table
-          class="lp-table"
-          :row-key="(_record, index) => String(index)"
-          size="small"
-          :pagination="false"
-          :scroll="{ x: 'max-content', y: 420 }"
-          :data-source="previewRows"
-          :columns="previewColumnsRender"
-        />
-      </div>
-      <div style="margin-top: 8px; font-size: 12px; color: rgba(26, 26, 26, 0.45)">
-        预览最多展示 50 行，数据来自落盘 pkl。
-      </div>
     </a-modal>
 
     <!-- 数据字典 -->
@@ -636,12 +698,14 @@ const sourceTableOptions = computed(() =>
   sourceTables.value.map((item) => ({ label: `${item.schema}.${item.table}`, value: item.table })),
 );
 
-const previewOpen = ref(false);
-const previewTitle = ref('');
-const previewColumns = ref<PklColumn[]>([]);
-const previewRows = ref<Record<string, unknown>[]>([]);
-const previewAliases = ref<Record<string, string>>({});
-const previewMissing = ref(false);
+const detailTable = ref<DataSourceTable | null>(null);
+const detailTab = ref('preview');
+const detailPreviewColumns = ref<PklColumn[]>([]);
+const detailPreviewRows = ref<Record<string, unknown>[]>([]);
+const detailPreviewAliases = ref<Record<string, string>>({});
+const detailPreviewMissing = ref(false);
+const detailLoading = ref(false);
+const detailError = ref('');
 
 const dictOpen = ref(false);
 const dictRows = ref<DictionaryItem[]>([]);
@@ -772,6 +836,14 @@ const schedulePoll = () => {
   }, 3000);
 };
 watch(rows, schedulePoll);
+
+/** 列表刷新后同步详情里的表数据（同步状态、行数等） */
+watch(rows, (list) => {
+  const current = detailTable.value;
+  if (!current) return;
+  const latest = list.find((item) => item.id === current.id);
+  if (latest) detailTable.value = latest;
+});
 onUnmounted(() => {
   if (pollTimer !== undefined) window.clearTimeout(pollTimer);
   if (keywordTimer !== undefined) window.clearTimeout(keywordTimer);
@@ -982,6 +1054,13 @@ const onExpand = (keys: (string | number)[]) => {
 const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const raw = info?.node ?? {};
   const node = raw.dataRef ?? raw;
+  if (node.type === 'table' && node.tableId) {
+    const row = treeTables.value.find((item) => item.id === node.tableId);
+    if (row) void openPreview(row);
+    return;
+  }
+  // 点击数据库 / 文件夹节点时退出详情，回到列表
+  detailTable.value = null;
   if (node.type === 'root') {
     selectDatabase('');
     expandedKeys.value = ['all'];
@@ -990,11 +1069,6 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   if (node.type === 'db' && node.database) {
     selectDatabase(node.database);
     expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', dbKey(node.database)]));
-    return;
-  }
-  if (node.type === 'table' && node.tableId) {
-    const row = treeTables.value.find((item) => item.id === node.tableId);
-    if (row) void openPreview(row);
     return;
   }
   if (node.type === 'folder' && node.database && node.path) {
@@ -1330,17 +1404,43 @@ const saveLibraryDictionary = async () => {
   }
 };
 
+/** 从详情返回列表，可指定要定位到的数据库 / 目录 */
+const backToList = (database?: string, path?: string) => {
+  detailTable.value = null;
+  if (database !== undefined) {
+    selectedDatabase.value = database;
+    selectedPath.value = path ?? '';
+    page.value = 1;
+  }
+};
+
 const openPreview = async (row: DataSourceTable) => {
-  previewTitle.value = `${row.databaseName}.${row.tableName}`;
+  detailTable.value = row;
+  detailTab.value = 'preview';
+  detailPreviewColumns.value = [];
+  detailPreviewRows.value = [];
+  detailPreviewAliases.value = {};
+  detailPreviewMissing.value = false;
+  detailError.value = '';
+  detailLoading.value = true;
   try {
     const data = await dataSourceApi.preview(row.id, 50);
-    previewColumns.value = data.columns;
-    previewRows.value = data.rows;
-    previewAliases.value = data.aliases || {};
-    previewMissing.value = data.missing;
-    previewOpen.value = true;
+    if (detailTable.value?.id !== row.id) return;
+    detailPreviewRows.value = data.rows;
+    detailPreviewAliases.value = data.aliases || {};
+    detailPreviewMissing.value = data.missing;
+    // pkl 未生成时 preview 不给列信息，回退到源表结构，保证「数据字段」页签可用
+    detailPreviewColumns.value = data.columns.length
+      ? data.columns
+      : await dataSourceApi
+          .sourceColumns(row.connectionId, row.tableName, row.schemaName)
+          .then((list) => list.map((item) => ({ name: item.name, type: item.type })))
+          .catch(() => [] as PklColumn[]);
   } catch (error) {
+    if (detailTable.value?.id === row.id) detailError.value = (error as Error).message;
     message.error(`预览失败：${(error as Error).message}`);
+  } finally {
+    if (detailTable.value?.id === row.id) detailLoading.value = false;
   }
 };
 
@@ -1434,6 +1534,7 @@ const removeRow = (row: DataSourceTable) => {
     cancelText: '取消',
     onOk: async () => {
       await runAction(() => dataSourceApi.remove(row.id), '已删除');
+      if (detailTable.value?.id === row.id) detailTable.value = null;
     },
   });
 };
@@ -1599,11 +1700,11 @@ const jobColumns: any[] = [
   { title: '信息', dataIndex: 'message', ellipsis: true },
 ];
 
-const previewColumnsRender = computed<any[]>(() =>
-  previewColumns.value.map((column) => ({
-    title: previewAliases.value[column.name]
+const detailPreviewColumnsRender = computed<any[]>(() =>
+  detailPreviewColumns.value.map((column) => ({
+    title: detailPreviewAliases.value[column.name]
       ? h('span', [
-          previewAliases.value[column.name],
+          detailPreviewAliases.value[column.name],
           h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px; margin-left: 6px' }, column.name),
         ])
       : column.name,
@@ -1613,6 +1714,33 @@ const previewColumnsRender = computed<any[]>(() =>
     customRender: ({ text }: any) => (text === null || text === undefined ? '-' : String(text)),
   })),
 );
+
+const detailFieldRows = computed(() =>
+  detailPreviewColumns.value.map((column, index) => ({
+    fieldName: column.name,
+    index: index + 1,
+    alias: detailPreviewAliases.value[column.name] || '',
+    dataType: column.type || '',
+  })),
+);
+
+const detailFieldColumns: any[] = [
+  { title: '序号', dataIndex: 'index', width: 70 },
+  { title: '字段名', dataIndex: 'fieldName', width: 220, ellipsis: true },
+  {
+    title: '别名',
+    dataIndex: 'alias',
+    width: 220,
+    ellipsis: true,
+    customRender: ({ text }: any) => text || '-',
+  },
+  {
+    title: '字段类型',
+    dataIndex: 'dataType',
+    width: 160,
+    customRender: ({ text }: any) => text || '-',
+  },
+];
 
 // 字典/权限维护入口已迁到「数据库连接」编辑页；原面板保留供历史数据查看，入口不再展示
 void openLibraryDictionary;

@@ -12,7 +12,6 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-import java.util.ArrayList;
 import java.util.List;
 
 @Entity
@@ -38,7 +37,7 @@ public class UserEntity {
 
     @Convert(converter = StringListConverter.class)
     @Column(name = "roles_json")
-    private List<String> roles = new ArrayList<>();
+    private List<String> roles;
 
     private String status;
 

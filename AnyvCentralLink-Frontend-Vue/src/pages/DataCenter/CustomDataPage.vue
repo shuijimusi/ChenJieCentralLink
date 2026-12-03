@@ -252,6 +252,75 @@
       </div>
 
       <div class="lp-resourceRight">
+        <!-- 详情视图：点击最后一层进入，编辑需点「编辑」 -->
+        <template v-if="detailTable">
+          <div class="lp-crumb">
+            <span class="lp-link" @click="closeDetail">全部自建数据</span>
+            <span style="margin: 0 4px">/</span>
+            <span style="color: var(--lp-text-secondary)">{{ detailTable.folder || '根目录' }}</span>
+            <span style="margin: 0 4px">/</span>
+            <span>{{ detailTable.name }}</span>
+          </div>
+          <div class="lp-rightHeader">
+            <div class="lp-resTitleRow">
+              <span class="lp-resTitle">
+                <TableOutlined style="color: #247fff" />
+                {{ detailTable.name }}
+              </span>
+              <span class="lp-resMeta">
+                <span>自建数据表</span>
+                <span v-if="detailTable.description">{{ detailTable.description }}</span>
+                <span>字段 {{ detailPreview?.columns.length ?? detailTable.fieldCount }} 个</span>
+                <span>数据 {{ detailPreview?.total ?? detailTable.rowCount }} 行</span>
+                <span>创建人 {{ detailTable.owner || '-' }}</span>
+                <span>更新于 {{ detailTable.updatedAt || '-' }}</span>
+              </span>
+            </div>
+            <div class="lp-rightHeaderRight">
+              <a-button @click="closeDetail">返回列表</a-button>
+              <a-button danger @click="removeDetailTable">删除</a-button>
+              <a-button type="primary" @click="editDetailTable">编辑</a-button>
+            </div>
+          </div>
+          <a-tabs class="lp-previewTabs" :active-key="detailTab" @change="(key) => (detailTab = String(key))">
+            <a-tab-pane key="preview" tab="数据预览" />
+            <a-tab-pane key="fields" tab="数据字段" />
+          </a-tabs>
+          <div class="lp-tableWrap">
+            <template v-if="detailTab === 'preview'">
+              <EmptyBlock v-if="detailError" :text="`数据加载失败：${detailError}`" />
+              <a-table
+                v-else
+                class="lp-table"
+                size="small"
+                :row-key="(_record, index) => String(index)"
+                :loading="detailLoading"
+                :columns="detailPreviewColumns"
+                :data-source="detailPreviewRows"
+                :pagination="false"
+                :scroll="{ x: 'max-content', y: 'calc(100vh - 330px)' }"
+              >
+                <template #emptyText><EmptyBlock text="暂无数据行，可通过数据库连接写入" /></template>
+              </a-table>
+            </template>
+
+            <a-table
+              v-if="detailTab === 'fields'"
+              class="lp-table"
+              size="small"
+              row-key="fieldName"
+              :loading="detailLoading"
+              :columns="detailFieldColumns"
+              :data-source="detailFields"
+              :pagination="false"
+              :scroll="{ y: 'calc(100vh - 330px)' }"
+            >
+              <template #emptyText><EmptyBlock text="暂无字段信息" /></template>
+            </a-table>
+          </div>
+        </template>
+
+        <template v-else>
         <div class="lp-crumb">
           <span class="lp-link" @click="selectFolder('all')">全部自建数据</span>
           <span v-for="(seg, index) in breadcrumb" :key="breadcrumb.slice(0, index + 1).join('/')">
@@ -328,6 +397,7 @@
           :total="total"
           :total-text="`共 ${total} 项数据`"
         />
+        </template>
       </div>
     </div>
   </PageShell>
@@ -580,6 +650,7 @@ const setStatusFilter = (value: string) => {
 /* ------------------------------ 目录操作 ------------------------------ */
 
 const selectFolder = (path: string) => {
+  closeDetail();
   selectedFolder.value = path;
   page.value = 1;
   if (path !== 'all') {
@@ -726,6 +797,7 @@ const deleteTable = (record: CustomTableItem) => {
         message.error(`删除失败：${(error as Error).message}`);
         return;
       }
+      if (detailTable.value?.id === record.id) closeDetail();
       reload();
       message.success('已删除');
     },
@@ -756,7 +828,7 @@ const columns: any[] = [
         {
           class: 'lp-tableName lp-namePrimary',
           title: text,
-          onClick: () => openEditor(record.id),
+          onClick: () => openDetail(record),
         },
         text,
       ),
@@ -865,7 +937,7 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const raw = info?.node ?? {};
   const node = raw.dataRef ?? raw;
   if (node.type === 'table' && node.tableId) {
-    openEditor(node.tableId);
+    openDetail(String(node.tableId));
     return;
   }
   const key = String(node.key ?? '');
@@ -880,6 +952,85 @@ const onTreeMenu = (info: any, node: any) => {
   else if (info.key === 'delete' && table) deleteTable(table);
   else if (info.key === 'rename') startRename(key);
   else if (info.key === 'delete') removeFolder(key);
+};
+
+/* ------------------------------ 数据表详情 ------------------------------ */
+
+const detailTable = ref<CustomTableItem | null>(null);
+const detailFields = ref<CustomTableField[]>([]);
+const detailPreview = ref<CustomTablePreview | null>(null);
+const detailLoading = ref(false);
+const detailError = ref('');
+const detailTab = ref('preview');
+let detailRequestId = '';
+
+const detailPreviewColumns = computed<any[]>(() =>
+  (detailPreview.value?.columns ?? []).map((column) => ({
+    title: h('span', [
+      column.alias || column.name,
+      h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px; margin-left: 6px' }, column.name),
+    ]),
+    dataIndex: column.name,
+    width: 180,
+    ellipsis: true,
+    customRender: ({ text }: { text: unknown }) =>
+      text === null || text === undefined || text === '' ? '-' : String(text),
+  })),
+);
+
+const detailPreviewRows = computed(() => detailPreview.value?.rows ?? []);
+
+const detailFieldColumns: any[] = [
+  { title: '序号', width: 70, customRender: ({ index }: { index: number }) => index + 1 },
+  { title: '字段名', dataIndex: 'fieldName', width: 220, ellipsis: true },
+  { title: '字段别名', dataIndex: 'fieldAlias', width: 220, ellipsis: true },
+  { title: '数据类型', dataIndex: 'dataType', width: 140 },
+];
+
+/** 打开详情：树节点 / 表名点击进入，只读；编辑走 openEditor */
+const openDetail = async (target: CustomTableItem | string) => {
+  const id = typeof target === 'string' ? target : target.id;
+  const known = typeof target === 'string' ? tables.value.find((item) => item.id === id) : target;
+  detailRequestId = id;
+  detailTable.value = known ?? null;
+  detailFields.value = [];
+  detailPreview.value = null;
+  detailError.value = '';
+  detailTab.value = 'preview';
+  detailLoading.value = true;
+  try {
+    const [detail, data] = await Promise.all([customTableApi.detail(id), customTableApi.preview(id, 50)]);
+    if (detailRequestId !== id) return;
+    detailTable.value = detail.table;
+    detailFields.value = detail.fields;
+    detailPreview.value = data;
+  } catch (error) {
+    if (detailRequestId !== id) return;
+    detailError.value = (error as Error).message;
+    message.error(`详情加载失败：${(error as Error).message}`);
+  } finally {
+    if (detailRequestId === id) detailLoading.value = false;
+  }
+};
+
+const closeDetail = () => {
+  detailRequestId = '';
+  detailTable.value = null;
+  detailFields.value = [];
+  detailPreview.value = null;
+  detailError.value = '';
+  detailLoading.value = false;
+};
+
+const removeDetailTable = () => {
+  if (detailTable.value) deleteTable(detailTable.value);
+};
+
+const editDetailTable = () => {
+  if (!detailTable.value) return;
+  const id = detailTable.value.id;
+  closeDetail();
+  openEditor(id);
 };
 
 /* ------------------------------ 表结构编辑器 ------------------------------ */
