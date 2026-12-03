@@ -3018,3 +3018,10 @@
 .lp-treeBox .ant-tree-treenode:hover .lp-treeNode{padding-right:52px!important}
 .lp-treeAction{background:#f5f5f5!important;border-radius:3px}
 .lp-treeBox .ant-tree-treenode:has(.ant-tree-node-selected) .lp-treeAction{background:#e6f6ff!important}
+/* spec133: 悬停操作区整块纯色背景，从加号左侧铺到行最右边 */
+.lp-treeActions{right:0!important;padding:2px 2px 2px 6px!important;background:#f5f5f5!important;border-radius:4px!important}
+.lp-treeBox .ant-tree-treenode:has(.ant-tree-node-selected) .lp-treeActions{background:#e6f6ff!important}
+.lp-treeAction{background:transparent!important;border-radius:3px!important}
+.lp-treeAction:hover{background:transparent!important}
+/* spec134: 操作区固定宽度 46px；只有一个按钮时同样宽度并右对齐 */
+.lp-treeActions{width:46px!important;box-sizing:border-box!important;justify-content:flex-end!important}
