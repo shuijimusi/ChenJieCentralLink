@@ -3,13 +3,12 @@
 
 /* spec127: 左侧「数据空间」标题与右侧页面标题同高、底线对齐（不改栏宽） */
 ._siderTitleContainer_gj45m_111{height:64px;margin:0 20px;padding:0;border-bottom:1px solid var(--tz-color-border-secondary,var(--ant-color-split))}
-._siderTitleWrapper_gj45m_122{margin-bottom:0}
+._siderTitleWrapper_gj45m_122{margin:0}
 ._siderTitle_gj45m_111{line-height:28px}
 ._siderLabel_gj45m_160{height:28px;line-height:28px;font-size:20px;font-weight:600}
-/* spec127: 去掉左栏顶部多出的 8px，让标题与右侧页头同高、底线同在 y=112 */
-._siderTitleWrapper_gj45m_122{margin-top:-8px;margin-bottom:0}
-/* spec127: 去掉左栏顶部 8px 内边距（sticky 会按内容盒顶部吸附，负 margin 无效） */
 ._siderContainer_gj45m_225{padding-top:0!important}
 ._siderContainer_gj45m_225 .ant-layout-sider-children{padding-top:0!important;padding-bottom:0!important}
-/* spec127: “数据中心”小字下移 4px，盒子总高不变，保证“企业数据”行位置不动 */
-._siderContainer_gj45m_225 .ant-menu-item-group:first-child .ant-menu-item-group-title{height:22px!important;padding-top:8px!important;padding-bottom:0!important;line-height:14px!important}
+
+/* spec131: 所有分组标签统一使用与「数据治理」一致的上下间距；企业数据随之下移 */
+._siderContainer_gj45m_225 .ant-menu-item-group-title{height:28px!important;padding:10px 20px 4px!important;line-height:14px!important}
+._siderContainer_gj45m_225 .ant-menu-item-group:first-child .ant-menu-item-group-title{height:28px!important;padding:10px 20px 4px!important;line-height:14px!important}
