@@ -27,6 +27,7 @@ public class SystemToolService {
     private final SystemSettingRepository settingRepository;
     private final SkillResolveService skillResolveService;
     private final AccountSetService accountSetService;
+    private final TableAliasService tableAliasService;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
@@ -101,37 +102,55 @@ public class SystemToolService {
             return message("未能确定数据库名，请传 accountSet 或 database。");
         }
         String table = required(params, "table");
-        List<String> fields = split(params.get("fields"));
+        TableAliasService.Resolved alias = tableAliasService.resolve(database, table);
+        String rawTable = alias.rawTable().isEmpty() ? table : alias.rawTable();
+        List<String> fields = split(params.get("fields")).stream()
+                .map(field -> tableAliasService.toOriginalField(alias, field))
+                .toList();
         int limit = intValue(params.get("limit"), intSetting("mcp.preview_rows", 20));
         limit = Math.min(Math.max(limit, 1), 500);
 
         Set<String> roles = permissionService.resolveRoles(userName);
         int readLimit = Math.min(Math.max(limit * 20, 200), 5000);
-        PklService.PklData data = pklService.read(database, table, readLimit);
-        DataPermissionService.Filtered filtered = permissionService.filter(data, database, table, fields, roles);
+        PklService.PklData data = pklService.read(database, rawTable, readLimit);
+        DataPermissionService.Filtered filtered = permissionService.filter(data, database, rawTable, fields, roles);
 
         List<Map<String, Object>> rows = new ArrayList<>();
         int cellMax = intSetting("mcp.cell_max_chars", 100);
         for (Map<String, Object> row : filtered.rows()) {
-            rows.add(truncateRow(row, cellMax));
+            Map<String, Object> value = truncateRow(row, cellMax);
+            Map<String, Object> renamed = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : value.entrySet()) {
+                renamed.put(tableAliasService.toAliasField(alias, entry.getKey()), entry.getValue());
+            }
+            rows.add(renamed);
             if (rows.size() >= limit) {
                 break;
             }
         }
+        List<String> columns = filtered.columns().stream()
+                .map(column -> tableAliasService.toAliasField(alias, column.name()))
+                .toList();
+        List<String> hiddenFields = filtered.hiddenFields().stream()
+                .map(field -> tableAliasService.toAliasField(alias, field))
+                .toList();
+        boolean missing = filtered.missing();
         String accountCode = account == null ? "" : account.code();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("tool", "query_pkl");
         result.put("accountSet", accountCode);
         result.put("accountSetName", account == null ? "" : account.name());
         result.put("database", database);
-        result.put("table", table);
-        result.put("columns", filtered.columns());
+        result.put("table", alias.displayTable().isEmpty() ? rawTable : alias.displayTable());
+        result.put("tableName", rawTable);
+        result.put("connectionName", alias.connectionName());
+        result.put("columns", columns);
         result.put("rows", rows);
         result.put("total", filtered.total());
         result.put("returned", rows.size());
-        result.put("hiddenFields", filtered.hiddenFields());
-        result.put("missing", filtered.missing());
-        result.put("skill", skillResolveService.noteQuery(accountCode, database, table,
+        result.put("hiddenFields", hiddenFields);
+        result.put("missing", missing);
+        result.put("skill", skillResolveService.noteQuery(accountCode, database, rawTable,
                 params.get("reason"), userName, sessionId));
         result.put("sessionId", sessionId);
         return result;
@@ -177,9 +196,11 @@ public class SystemToolService {
         }
         String mode = params.get("mode") == null ? "append" : String.valueOf(params.get("mode"));
         String primaryKey = params.get("primaryKey") == null ? null : String.valueOf(params.get("primaryKey"));
+        TableAliasService.Resolved alias = tableAliasService.resolve(database, table);
+        String rawTable = alias.rawTable().isEmpty() ? table : alias.rawTable();
 
         Set<String> roles = permissionService.resolveRoles(userName);
-        Map<String, Set<String>> rules = permissionService.rulesFor(database, table);
+        Map<String, Set<String>> rules = permissionService.rulesFor(database, rawTable);
         List<String> stripped = new ArrayList<>();
         List<Map<String, Object>> rows = new ArrayList<>();
         List<String> columns = new ArrayList<>();
@@ -189,7 +210,7 @@ public class SystemToolService {
             }
             Map<String, Object> row = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                String key = String.valueOf(entry.getKey());
+                String key = tableAliasService.toOriginalField(alias, String.valueOf(entry.getKey()));
                 Set<String> allowed = rules.get(key.toLowerCase(Locale.ROOT));
                 if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
                     if (!stripped.contains(key)) {
@@ -206,15 +227,17 @@ public class SystemToolService {
         }
         long total;
         if ("overwrite".equalsIgnoreCase(mode)) {
-            total = pklService.write(database, table, columns, rows);
+            total = pklService.write(database, rawTable, columns, rows);
         } else {
-            total = pklService.append(pklService.resolve(database, table), columns, rows, primaryKey);
+            total = pklService.append(pklService.resolve(database, rawTable), columns, rows, primaryKey);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("tool", "save_pkl");
         result.put("ok", true);
         result.put("database", database);
-        result.put("table", table);
+        result.put("table", alias.displayTable().isEmpty() ? rawTable : alias.displayTable());
+        result.put("tableName", rawTable);
+        result.put("connectionName", alias.connectionName());
         result.put("mode", mode);
         result.put("written", rows.size());
         result.put("total", total);

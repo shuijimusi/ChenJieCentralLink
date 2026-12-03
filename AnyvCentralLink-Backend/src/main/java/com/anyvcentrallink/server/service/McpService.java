@@ -73,15 +73,15 @@ public class McpService {
         seedSystemTool("query_pkl", "查询数据源", "工具二：按账套 + 表查询 pkl 并返回数据；无权限字段整列不下发。",
                 "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码；多账套时必填，传了就不需要 database\"},"
                         + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
-                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名\"},"
-                        + "{\"name\":\"fields\",\"type\":\"string\",\"required\":false,\"description\":\"需要的字段，逗号分隔\"},"
+                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名，支持原名、字典别名或连接名+别名（如 mi / 米 / 高mi / 高米）\"},"
+                        + "{\"name\":\"fields\",\"type\":\"string\",\"required\":false,\"description\":\"需要的字段，逗号分隔，支持原字段名或字典字段别名\"},"
                         + "{\"name\":\"limit\",\"type\":\"number\",\"required\":false,\"description\":\"返回行数，默认取系统设置\"},"
                         + "{\"name\":\"reason\",\"type\":\"string\",\"required\":false,"
                         + "\"description\":\"查询技能表之外的表时必填，说明原因，用于修正技能所需的表\"}]");
         seedSystemTool("save_pkl", "落盘数据", "把数据写入数据源 pkl（库名.表名.pkl），写入前剔除无权限字段。",
                 "[{\"name\":\"database\",\"type\":\"string\",\"required\":true,\"description\":\"数据库名\"},"
-                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名\"},"
-                        + "{\"name\":\"rows\",\"type\":\"array\",\"required\":true,\"description\":\"待写入数据行\"},"
+                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名，支持原名、字典别名或连接名+别名（如 mi / 米 / 高mi / 高米）\"},"
+                        + "{\"name\":\"rows\",\"type\":\"array\",\"required\":true,\"description\":\"待写入数据行，键支持原字段名或字典字段别名\"},"
                         + "{\"name\":\"mode\",\"type\":\"string\",\"required\":false,\"description\":\"append 或 overwrite\"},"
                         + "{\"name\":\"primaryKey\",\"type\":\"string\",\"required\":false,\"description\":\"追加时用于去重的主键字段\"}]");
         try {

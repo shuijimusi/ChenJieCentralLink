@@ -1963,12 +1963,7 @@ const jobColumns: any[] = [
 
 const detailPreviewColumnsRender = computed<any[]>(() =>
   detailPreviewColumns.value.map((column) => ({
-    title: detailPreviewAliases.value[column.name]
-      ? h('span', [
-          detailPreviewAliases.value[column.name],
-          h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px; margin-left: 6px' }, column.name),
-        ])
-      : column.name,
+    title: detailPreviewAliases.value[column.name] || column.name,
     dataIndex: column.name,
     ellipsis: true,
     width: 160,
@@ -1979,22 +1974,16 @@ const detailPreviewColumnsRender = computed<any[]>(() =>
 const detailFieldRows = computed(() =>
   detailPreviewColumns.value.map((column, index) => ({
     fieldName: column.name,
+    displayName: detailPreviewAliases.value[column.name] || column.name,
     index: index + 1,
-    alias: detailPreviewAliases.value[column.name] || '',
     dataType: column.type || '',
   })),
 );
 
 const detailFieldColumns: any[] = [
   { title: '序号', dataIndex: 'index', width: 70 },
-  { title: '字段名', dataIndex: 'fieldName', width: 220, ellipsis: true },
-  {
-    title: '别名',
-    dataIndex: 'alias',
-    width: 220,
-    ellipsis: true,
-    customRender: ({ text }: any) => text || '-',
-  },
+  { title: '字段别名', dataIndex: 'displayName', width: 220, ellipsis: true },
+  { title: '原字段名', dataIndex: 'fieldName', width: 220, ellipsis: true },
   {
     title: '字段类型',
     dataIndex: 'dataType',

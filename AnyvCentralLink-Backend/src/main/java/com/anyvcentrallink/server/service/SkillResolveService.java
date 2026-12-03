@@ -50,6 +50,7 @@ public class SkillResolveService {
     private final SourceSchemaColumnRepository schemaColumnRepository;
     private final SourceSchemaRelationRepository schemaRelationRepository;
     private final DataDictionaryRepository dictionaryRepository;
+    private final TableAliasService tableAliasService;
 
     private final Map<String, SessionSkill> sessions = new ConcurrentHashMap<>();
 
@@ -312,6 +313,8 @@ public class SkillResolveService {
         item.put("accountSet", accountSet == null ? "" : accountSet);
         item.put("database", database == null ? "" : database);
         item.put("table", table == null ? "" : table);
+        item.put("tableName", table == null ? "" : table);
+        item.put("displayTable", tableAliasService.displayTable(database, table));
         item.put("alias", alias == null ? table : alias);
         item.put("matchedBy", matchedBy);
         item.put("reason", reason == null ? "" : reason);

@@ -89,22 +89,10 @@ public class DataSourceController {
         }
         Page<DataSourceTableEntity> result = repo.findAll(spec,
                 PageableUtil.of(page, pageSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
-        Map<String, String> connectionNames = new LinkedHashMap<>();
-        for (DataConnectionEntity connection : connectionRepository.findAll()) {
-            connectionNames.put(connection.getId(), connection.getName());
-        }
         for (DataSourceTableEntity item : result.getContent()) {
-            // 以连接当前名称为准（连接改名后表别名同步变化），历史行缺失时回退到保存时的名称
-            String connectionName = connectionNames.get(item.getConnectionId());
-            if (connectionName == null || connectionName.isBlank()) {
-                connectionName = item.getConnectionName();
-            }
+            // 页面只显示字典表别名（没有字典则显示原表名），连接名称仅在 MCP 工具返回时拼接
             String base = item.getDisplayName() == null || item.getDisplayName().isBlank()
                     ? item.getTableName() : item.getDisplayName();
-            if (connectionName != null && !connectionName.isBlank() && base != null
-                    && !base.startsWith(connectionName)) {
-                base = connectionName + " · " + base;
-            }
             item.setAliasName(base);
         }
         return new PageResult<>(result.getContent(), result.getTotalElements());
