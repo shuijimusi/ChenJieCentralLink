@@ -42,8 +42,9 @@ public class SecurityConfig {
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                // 若依「接口文档」用同源 iframe 内嵌 Swagger UI，需要允许同源嵌套
-                .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
+                // spec114：平台页面与 /publish 发布页需要被外部站点跨域 iframe 内嵌，
+                // 关闭 X-Frame-Options（原 SAMEORIGIN 会让跨站内嵌显示「拒绝连接」）
+                .headers(headers -> headers.frameOptions(frame -> frame.disable()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/api/auth/login", "/api/auth/logout", "/api/auth/me").permitAll()
