@@ -571,12 +571,13 @@
         <FilterBar>
           <div class="lp-spacer" />
           <button type="button" class="lp-iconBtn" @click="refreshLogs">⟳ 刷新</button>
+          <DensitySeg v-model:value="density" />
         </FilterBar>
         <div class="lp-tableWrap">
           <a-table
             class="lp-table"
             row-key="id"
-            size="middle"
+            :size="tableSize"
             :columns="logColumns"
             :data-source="filteredLogs"
             :pagination="false"

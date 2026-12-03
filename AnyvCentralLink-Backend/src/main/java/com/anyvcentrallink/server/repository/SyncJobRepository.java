@@ -8,4 +8,8 @@ import java.util.List;
 public interface SyncJobRepository extends JpaRepository<SyncJobEntity, String> {
 
     List<SyncJobEntity> findTop50ByTableIdOrderByStartAtDesc(String tableId);
+
+    List<SyncJobEntity> findTop1000ByOrderByStartAtDesc();
+
+    List<SyncJobEntity> findTop1000ByTableIdOrderByStartAtDesc(String tableId);
 }

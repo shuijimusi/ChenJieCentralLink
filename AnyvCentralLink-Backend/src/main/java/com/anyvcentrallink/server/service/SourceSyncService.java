@@ -51,7 +51,7 @@ public class SourceSyncService {
     private int incrementalMaxRows;
 
     /** 首次全量每批行数：越大越快、对源库压力越大。 */
-    @Value("${anyvcentrallink.datasource.full-sync-batch-rows:5000}")
+    @Value("${anyvcentrallink.datasource.full-sync-batch-rows:2000}")
     private int fullSyncBatchRows;
 
     /** 批次之间的停顿（毫秒），给源库留出喘息时间。 */

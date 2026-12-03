@@ -1,13 +1,13 @@
 <template>
   <PageShell title="数据源数据">
-    <template #actions>
+    <template v-if="!createOpen" #actions>
       <a-button @click="refreshAll">
         <template #icon><ReloadOutlined /></template>
         刷新
       </a-button>
     </template>
 
-    <div class="lp-resource">
+    <div v-if="!createOpen" class="lp-resource">
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
           <a-button class="lp-btnFolder" @click="createFolder(selectedPath)">
@@ -340,15 +340,8 @@
       </div>
     </div>
 
-    <!-- 新建数据表（整页多选） -->
-    <a-modal
-      :open="createOpen"
-      :footer="null"
-      :width="'92vw'"
-      :closable="false"
-      wrap-class-name="source-create-dialog"
-      @cancel="createOpen = false"
-    >
+    <!-- 新建数据表（右侧整页内嵌） -->
+    <div v-if="createOpen" class="scPage">
       <div class="scHeader">
         <span class="scTitle">新建数据库表</span>
         <div class="scHeaderRight">
@@ -426,7 +419,7 @@
           </div>
         </section>
       </div>
-    </a-modal>
+    </div>
 
     <!-- 移动到文件夹 -->
     <a-modal
@@ -1998,18 +1991,14 @@ void openPermissions;
 </script>
 
 <style>
-.source-create-dialog .ant-modal {
-  top: 18px;
-  max-width: 1500px;
-  padding-bottom: 0;
-}
-.source-create-dialog .ant-modal-content {
-  padding: 0;
+.scPage {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 170px);
+  min-height: 480px;
+  background: #fff;
+  border-radius: 6px;
   overflow: hidden;
-  border-radius: 8px;
-}
-.source-create-dialog .ant-modal-body {
-  padding: 0;
 }
 
 .scHeader {
@@ -2038,8 +2027,8 @@ void openPermissions;
 
 .scBody {
   display: flex;
-  height: calc(86vh - 56px);
-  min-height: 420px;
+  flex: 1;
+  min-height: 0;
 }
 .scSide {
   width: 190px;
@@ -2121,9 +2110,10 @@ void openPermissions;
   display: grid;
   grid-auto-flow: column;
   grid-template-rows: repeat(12, 30px);
-  grid-auto-columns: minmax(180px, 1fr);
+  grid-auto-columns: max-content;
   gap: 8px;
   align-content: start;
+  justify-content: start;
   overflow: auto;
   padding: 2px 4px 12px;
 }
@@ -2132,7 +2122,8 @@ void openPermissions;
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-width: 0;
+  min-width: 200px;
+  max-width: 340px;
   height: 30px;
   padding: 0 10px;
   border: 1px solid #e6f4fc;
@@ -2144,8 +2135,8 @@ void openPermissions;
   transition: background 0.15s, border-color 0.15s;
 }
 .scChip span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
 }
 .scChip:hover {

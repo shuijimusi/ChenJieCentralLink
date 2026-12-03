@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/connections")
 @RequiredArgsConstructor
@@ -164,6 +166,12 @@ public class ConnectionController {
     @PostMapping("/test")
     public boolean testDraft(@RequestBody DataConnectionEntity body) {
         return jdbc.testConnection(body);
+    }
+
+    /** 表单「同步方式测试」：新建连接必须通过后才能保存。 */
+    @PostMapping("/test-sync")
+    public Map<String, Object> testSync(@RequestBody DataConnectionEntity body) {
+        return jdbc.testSyncMode(body, body.getSyncMode());
     }
 
     /** 表单「获取列表」：按当前表单配置读取服务器数据库列表。 */

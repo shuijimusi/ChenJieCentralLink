@@ -234,10 +234,13 @@
           name="syncMode"
           extra="CDC 与订阅发布二选一；订阅发布走同库触发器 + 变更表，不建副本库。"
         >
-          <a-radio-group v-model:value="form.syncMode">
+          <a-radio-group v-model:value="form.syncMode" @change="syncTestResult = null">
             <a-radio-button value="CDC">CDC 变更捕获</a-radio-button>
             <a-radio-button value="PUBSUB">订阅发布</a-radio-button>
           </a-radio-group>
+          <div v-if="syncTestResult" :class="['conn-syncState', syncTestResult.ok ? 'is-ok' : 'is-fail']">
+            {{ syncTestResult.message }}
+          </div>
         </a-form-item>
         <template v-if="syncModeValue === 'PUBSUB'">
           <a-form-item
@@ -267,6 +270,9 @@
           <a-button type="link" html-type="button" class="conn-testBtn" :loading="testing" @click="testDraft">
             <template #icon><ApiOutlined /></template>
             连接测试
+          </a-button>
+          <a-button type="link" html-type="button" :loading="syncTesting" @click="runSyncTest">
+            同步方式测试
           </a-button>
           <div class="conn-modal-footerRight">
             <a-button html-type="button" @click="modalOpen = false">取消</a-button>
@@ -375,6 +381,8 @@ const formRef = ref<any>(null);
 const dragOffset = reactive({ x: 0, y: 0 });
 const testing = ref(false);
 const submitting = ref(false);
+const syncTesting = ref(false);
+const syncTestResult = ref<{ ok: boolean; message: string } | null>(null);
 const databaseLoading = ref(false);
 const fetchedDatabases = ref<string[]>([]);
 const databaseOpen = ref(false);
@@ -541,6 +549,7 @@ const resetForm = (values: Record<string, any>) => {
 
 const openCreate = () => {
   editing.value = null;
+  syncTestResult.value = null;
   resetDrag();
   resetForm({
     type: 'SQL Server',
@@ -555,6 +564,7 @@ const openCreate = () => {
 
 const openEdit = (record: ConnectionItem) => {
   editing.value = record;
+  syncTestResult.value = null;
   resetDrag();
   resetForm({
     ...record,
@@ -621,6 +631,31 @@ const testDraft = async () => {
   }
 };
 
+/** 测试当前表单所选增量同步方式；新建连接不通过则不允许保存。 */
+const runSyncTest = async (silent = false) => {
+  if (!form.host || !form.port) {
+    if (!silent) message.warning('请先填写服务器地址与端口');
+    return null;
+  }
+  syncTesting.value = true;
+  try {
+    const result = await connectionApi.testSync({ ...draftPayload(), syncMode: form.syncMode });
+    syncTestResult.value = { ok: result.ok, message: result.message };
+    if (!silent) {
+      if (result.ok) message.success(result.message);
+      else message.error(result.message);
+    }
+    return result;
+  } catch (error) {
+    const text = `同步方式测试失败：${(error as Error).message}`;
+    syncTestResult.value = { ok: false, message: text };
+    if (!silent) message.error(text);
+    return null;
+  } finally {
+    syncTesting.value = false;
+  }
+};
+
 let dragState: { startX: number; startY: number; originX: number; originY: number } | null = null;
 
 const onDragMove = (event: MouseEvent) => {
@@ -676,6 +711,42 @@ const submit = async () => {
   };
   const connectionCategory = String(values.type || '').startsWith('金蝶') ? 'kingdee' : 'database';
   const payload = { ...values, category: connectionCategory, syncOptions: JSON.stringify(syncOptions) } as Partial<ConnectionItem>;
+
+  // 保存前强制测试所选同步方式：新建连接不通过不允许新增；已有连接才允许回退同库触发器
+  let syncResult = await runSyncTest(true);
+  if (!syncResult?.ok) {
+    if (editing.value && values.syncMode !== 'PUBSUB') {
+      const fallback = await new Promise<boolean>((resolve) => {
+        Modal.confirm({
+          title: '当前同步方式不可用',
+          content: `${syncResult?.message || '同步方式测试未通过'}。是否回退为「订阅发布（同库触发器）」并重新测试？`,
+          okText: '回退并测试',
+          cancelText: '取消',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!fallback) {
+        message.error('同步方式测试未通过，未保存');
+        return;
+      }
+      values.syncMode = 'PUBSUB';
+      values.pubsubType = 'SUB_TRIGGER';
+      form.syncMode = 'PUBSUB';
+      form.pubsubType = 'SUB_TRIGGER';
+      payload.syncMode = 'PUBSUB';
+      payload.pubsubType = 'SUB_TRIGGER';
+      syncResult = await runSyncTest(true);
+      if (!syncResult?.ok) {
+        message.error(`回退触发器后仍不可用：${syncResult?.message || '未知原因'}`);
+        return;
+      }
+    } else {
+      message.error(`同步方式测试不通过，无法保存：${syncResult?.message || '未知原因'}`);
+      return;
+    }
+  }
+
   submitting.value = true;
   try {
     if (editing.value) {
@@ -868,5 +939,17 @@ body:has(.conn-edit-dialog) .lp-tableWrap {
 
 .conn-testBtn {
   padding-inline: 0;
+}
+
+.conn-syncState {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.conn-syncState.is-ok {
+  color: #389e0d;
+}
+.conn-syncState.is-fail {
+  color: #ff4d4f;
 }
 </style>

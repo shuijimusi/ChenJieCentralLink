@@ -104,6 +104,13 @@ public class SysMenuBootstrap implements ApplicationRunner {
     private void ensureExtraMenus() {
         removeDeprecatedMenus();
         ensureConnectNav();
+        SysMenuEntity dataSpace = repo.findFirstByPath("/dataspace").orElse(null);
+        if (dataSpace != null) {
+            SysMenuEntity dataCenter = findGroup("数据中心", dataSpace.getMenuId());
+            if (dataCenter != null) {
+                ensureLeaf(dataCenter.getMenuId(), "同步增量日志", "/dataspace/data-center/sync-logs", "FileTextOutlined", 4);
+            }
+        }
         SysMenuEntity settings = findGroup("系统管理", 0);
         if (settings == null) {
             backfillPerms();

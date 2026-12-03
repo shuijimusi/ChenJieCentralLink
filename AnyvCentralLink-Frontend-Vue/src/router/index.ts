@@ -29,6 +29,7 @@ const DataConnectionsPage = () => import('../pages/Settings/DataConnectionsPage.
 const EnterpriseDataPage = () => import('../pages/DataCenter/EnterpriseDataPage.vue');
 const SourceDataPage = () => import('../pages/DataCenter/SourceDataPage.vue');
 const CustomDataPage = () => import('../pages/DataCenter/CustomDataPage.vue');
+const SyncLogPage = () => import('../pages/DataCenter/SyncLogPage.vue');
 const AppPublishManagePage = () => import('../pages/AppPublish/AppPublishManagePage.vue');
 const AppDownloadManagePage = () => import('../pages/AppPublish/AppDownloadManagePage.vue');
 const McpManagePage = () => import('../pages/Mcp/McpManagePage.vue');
@@ -114,6 +115,7 @@ const children: RouteRecordRaw[] = [
   { path: 'dataspace/data-center/enterprise-data', component: EnterpriseDataPage },
   { path: 'dataspace/data-center/source-data', component: SourceDataPage },
   { path: 'dataspace/data-center/custom-data', component: CustomDataPage },
+  { path: 'dataspace/data-center/sync-logs', component: SyncLogPage },
   { path: 'dataspace/smds-lite/runs', component: RunsPage },
 
   { path: 'settings/overview', component: OverviewPage },

@@ -145,6 +145,7 @@ export const fallbackNavs: NavItem[] = [
           { key: '/dataspace/data-center/enterprise-data', label: '企业数据', icon: resolveIcon('TableOutlined'), path: '/dataspace/data-center/enterprise-data' },
           { key: '/dataspace/data-center/source-data', label: '数据源数据', icon: resolveIcon('DatabaseOutlined'), path: '/dataspace/data-center/source-data' },
           { key: '/dataspace/data-center/custom-data', label: '自建数据', icon: resolveIcon('DatabaseOutlined'), path: '/dataspace/data-center/custom-data' },
+          { key: '/dataspace/data-center/sync-logs', label: '同步增量日志', icon: resolveIcon('FileTextOutlined'), path: '/dataspace/data-center/sync-logs' },
         ],
       },
       {

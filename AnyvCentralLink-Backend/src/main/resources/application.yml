@@ -97,7 +97,7 @@ anyvcentrallink:
   datasource:
     # 首次全量：逐表串行 + 分批分页，边读边落盘，避免一次性拉全表把源库打满
     full-sync-max-rows: "${FULL_SYNC_MAX_ROWS:200000}"
-    full-sync-batch-rows: "${FULL_SYNC_BATCH_ROWS:5000}"
+    full-sync-batch-rows: "${FULL_SYNC_BATCH_ROWS:2000}"
     full-sync-batch-sleep-ms: "${FULL_SYNC_BATCH_SLEEP_MS:200}"
     full-sync-table-pause-ms: "${FULL_SYNC_TABLE_PAUSE_MS:1500}"
     full-sync-retry: "${FULL_SYNC_RETRY:2}"

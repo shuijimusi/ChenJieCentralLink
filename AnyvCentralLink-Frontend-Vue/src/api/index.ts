@@ -223,6 +223,13 @@ export interface SyncJobItem {
   message?: string;
 }
 
+export interface SyncLogItem extends SyncJobItem {
+  tableName: string;
+  displayName: string;
+  connectionName: string;
+  databaseName: string;
+}
+
 export interface DictionaryItem {
   id?: string;
   tableId?: string;
@@ -323,6 +330,12 @@ export interface ConnectionItem {
   creator: string;
   updatedAt: string;
   password?: string;
+}
+
+export interface SyncTestResult {
+  ok: boolean;
+  mode: string;
+  message: string;
 }
 
 export interface PageRouteItem {
@@ -669,6 +682,11 @@ export const dataSourceApi = {
     get<SchemaGraphResult>(`/api/data-source-tables/metadata/graph${qs(params)}`),
 };
 
+export const syncLogApi = {
+  list: (params: { tableId?: string; status?: string; jobType?: string; keyword?: string; limit?: number }) =>
+    get<SyncLogItem[]>(`/api/sync-logs${qs(params)}`),
+};
+
 export const dataSourceFolderApi = {
   list: (database?: string) =>
     get<DataSourceFolderItem[]>(`/api/data-source-folders${qs({ database })}`),
@@ -727,6 +745,8 @@ export const connectionApi = {
   test: (id: string) => post<boolean>(`/api/connections/${id}/test`),
   /** 未保存的表单配置直测 */
   testDraft: (body: Partial<ConnectionItem>) => post<boolean>('/api/connections/test', body),
+  /** 测试所选增量同步方式是否可用 */
+  testSync: (body: Partial<ConnectionItem>) => post<SyncTestResult>('/api/connections/test-sync', body),
   /** 按表单配置读取服务器数据库列表 */
   databases: (body: Partial<ConnectionItem>) => post<string[]>('/api/connections/databases', body),
 };
