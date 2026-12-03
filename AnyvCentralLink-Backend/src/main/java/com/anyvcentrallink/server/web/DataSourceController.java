@@ -341,6 +341,27 @@ public class DataSourceController {
         return result;
     }
 
+    /** 全量同步总开关：暂停后当前批次跑完即停，恢复后从断点游标继续。 */
+    @PostMapping("/sync/pause")
+    public Map<String, Object> pauseSync() {
+        sourceSyncService.pause();
+        return syncStatus();
+    }
+
+    @PostMapping("/sync/resume")
+    public Map<String, Object> resumeSync() {
+        sourceSyncService.resume();
+        return syncStatus();
+    }
+
+    @GetMapping("/sync/status")
+    public Map<String, Object> syncStatus() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("paused", sourceSyncService.isPaused());
+        result.put("queue", lightMq.size());
+        return result;
+    }
+
     private DataSourceTableEntity find(String id) {
         return repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "数据源表不存在: " + id));

@@ -50,7 +50,41 @@ public class SourceSyncService {
     @Value("${anyvcentrallink.datasource.incremental-max-rows:5000}")
     private int incrementalMaxRows;
 
+    /** 首次全量每批行数：越大越快、对源库压力越大。 */
+    @Value("${anyvcentrallink.datasource.full-sync-batch-rows:5000}")
+    private int fullSyncBatchRows;
+
+    /** 批次之间的停顿（毫秒），给源库留出喘息时间。 */
+    @Value("${anyvcentrallink.datasource.full-sync-batch-sleep-ms:200}")
+    private long fullSyncBatchSleepMs;
+
+    /** 一张表全量结束后、下一张表开始前的停顿（毫秒）。 */
+    @Value("${anyvcentrallink.datasource.full-sync-table-pause-ms:1500}")
+    private long fullSyncTablePauseMs;
+
+    /** 全量失败重试次数（从断点续跑）。 */
+    @Value("${anyvcentrallink.datasource.full-sync-retry:2}")
+    private int fullSyncRetry;
+
     private final Set<String> running = ConcurrentHashMap.newKeySet();
+
+    /** 手动暂停开关：暂停后当前批次跑完即停，恢复后从断点继续。 */
+    private volatile boolean paused = false;
+
+    private final com.fasterxml.jackson.databind.ObjectMapper stateJson =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    public void pause() {
+        paused = true;
+    }
+
+    public void resume() {
+        paused = false;
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
 
     /** 执行同步任务，jobType = FULL / INCR / SUB。 */
     public int execute(String tableId, String jobType) {
@@ -77,7 +111,7 @@ public class SourceSyncService {
                 }
             }
             if (fullJob) {
-                affected = fullSync(entity, conn);
+                affected = fullSyncWithRetry(entity, conn);
             } else if (subscriptionSyncService.isEnabled(entity)) {
                 affected = subscriptionSyncService.poll(entity);
             } else {
@@ -136,40 +170,209 @@ public class SourceSyncService {
         return affected;
     }
 
-    private int fullSync(DataSourceTableEntity entity, DataConnectionEntity conn) throws Exception {
-        String schema = entity.getSchemaName() == null || entity.getSchemaName().isBlank() ? "dbo" : entity.getSchemaName();
-        String sql = "SELECT * FROM " + jdbc.qualified(schema, entity.getTableName());
-        List<String> columns = new ArrayList<>();
-        List<Map<String, Object>> rows = new ArrayList<>();
-        try (Connection c = open(conn, entity.getDatabaseName())) {
-            if (entity.getPkField() == null || entity.getPkField().isBlank()) {
-                entity.setPkField(jdbc.detectPrimaryKey(c, schema, entity.getTableName()));
-            }
-            try (PreparedStatement ps = c.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
-                ps.setFetchSize(500);
-                try (ResultSet rs = ps.executeQuery()) {
-                    ResultSetMetaData md = rs.getMetaData();
-                    int count = md.getColumnCount();
-                    for (int i = 1; i <= count; i++) {
-                        columns.add(md.getColumnLabel(i));
-                    }
-                    while (rs.next() && rows.size() < fullSyncMaxRows) {
-                        Map<String, Object> row = new LinkedHashMap<>();
-                        for (int i = 1; i <= count; i++) {
-                            row.put(columns.get(i - 1), jdbc.convert(rs.getObject(i)));
-                        }
-                        rows.add(row);
-                    }
-                    entity.setFieldCount(count);
+    /**
+     * 首次全量：逐批分页读取，边读边写 pkl，不在内存里堆整表，也不长时间占用源库连接。
+     * 1）有单列主键时按主键游标翻页（keyset），否则用 OFFSET/FETCH；
+     * 2）每批落盘一次（首批 write，后续 append 按主键合并），批间 sleep，支持断点续跑；
+     * 3）整表结束或达到行数上限后落「完成」标记，并在下一张表开始前停顿。
+     */
+    private int fullSyncWithRetry(DataSourceTableEntity entity, DataConnectionEntity conn) throws Exception {
+        int attempts = Math.max(fullSyncRetry, 0) + 1;
+        Exception last = null;
+        for (int i = 1; i <= attempts; i++) {
+            try {
+                return fullSync(entity, conn);
+            } catch (Exception e) {
+                last = e;
+                log.warn("全量同步失败（第 {}/{} 次）{}.{}: {}",
+                        i, attempts, entity.getDatabaseName(), entity.getTableName(), e.getMessage());
+                if (i < attempts) {
+                    sleepMs(Math.min(2000L * i, 10000L));
                 }
             }
-            java.nio.file.Path pklPath = pklService.resolveForFolder(
-                    entity.getDatabaseName(), entity.getTableName(), entity.getFolder());
-            pklService.write(pklPath, columns, rows);
-            entity.setPklPath(pklService.relative(pklPath));
+        }
+        throw last;
+    }
+
+    private int fullSync(DataSourceTableEntity entity, DataConnectionEntity conn) throws Exception {
+        String schema = entity.getSchemaName() == null || entity.getSchemaName().isBlank() ? "dbo" : entity.getSchemaName();
+        String table = entity.getTableName();
+        String from = jdbc.qualified(schema, table);
+        String tableKey = entity.getDatabaseName() + "." + table;
+        java.nio.file.Path pklPath = pklService.resolveForFolder(
+                entity.getDatabaseName(), table, entity.getFolder());
+        int batchSize = Math.max(fullSyncBatchRows, 100);
+
+        com.fasterxml.jackson.databind.node.ObjectNode node = readState(entity);
+        boolean resumable = tableKey.equals(node.path("full.table").asText(""))
+                && !node.path("full.done").asBoolean(true);
+        String cursor = resumable ? node.path("full.cursor").asText("") : "";
+        int total = resumable ? node.path("full.rows").asInt(0) : 0;
+        boolean first = !resumable;
+        boolean truncated = false;
+        node.put("full.table", tableKey);
+        node.put("full.done", false);
+        node.put("full.rows", total);
+        node.put("full.cursor", cursor);
+
+        List<String> columns = new ArrayList<>();
+        try (Connection c = open(conn, entity.getDatabaseName())) {
+            if (entity.getPkField() == null || entity.getPkField().isBlank()) {
+                entity.setPkField(jdbc.detectPrimaryKey(c, schema, table));
+            }
+            List<String> pkColumns = jdbc.primaryKeyColumns(c, schema, table);
+            String pk = entity.getPkField();
+            boolean keyset = pk != null && !pk.isBlank() && pkColumns.size() == 1;
+            columns = readColumns(c, from);
+            entity.setFieldCount(columns.size());
+
+            long offset = total;
+            while (total < fullSyncMaxRows) {
+                awaitResume();
+                List<Map<String, Object>> rows = new ArrayList<>();
+                Object lastKey = null;
+                StringBuilder sql = new StringBuilder("SELECT ");
+                if (keyset) {
+                    sql.append("TOP (").append(batchSize).append(") * FROM ").append(from);
+                    if (!cursor.isBlank()) {
+                        sql.append(" WHERE ").append(jdbc.quote(pk)).append(" > ?");
+                    }
+                    sql.append(" ORDER BY ").append(jdbc.quote(pk));
+                } else {
+                    sql.append("* FROM ").append(from).append(" ORDER BY (SELECT NULL) OFFSET ")
+                            .append(offset).append(" ROWS FETCH NEXT ").append(batchSize).append(" ROWS ONLY");
+                }
+                try (PreparedStatement ps = c.prepareStatement(sql.toString())) {
+                    ps.setFetchSize(batchSize);
+                    if (keyset && !cursor.isBlank()) {
+                        ps.setObject(1, cursorValue(cursor));
+                    }
+                    try (ResultSet rs = ps.executeQuery()) {
+                        ResultSetMetaData md = rs.getMetaData();
+                        int count = md.getColumnCount();
+                        while (rs.next()) {
+                            Map<String, Object> row = new LinkedHashMap<>();
+                            for (int i = 1; i <= count; i++) {
+                                row.put(md.getColumnLabel(i), jdbc.convert(rs.getObject(i)));
+                            }
+                            rows.add(row);
+                            if (keyset) {
+                                lastKey = rs.getObject(pkColumns.get(0));
+                            }
+                        }
+                    }
+                }
+                if (rows.isEmpty()) {
+                    break;
+                }
+                if (first) {
+                    pklService.write(pklPath, columns, rows);
+                    first = false;
+                } else {
+                    pklService.append(pklPath, columns, rows, keyset ? pk : null);
+                }
+                total += rows.size();
+                offset += rows.size();
+                if (keyset && lastKey != null) {
+                    cursor = String.valueOf(lastKey);
+                }
+                node.put("full.cursor", keyset ? cursor : "");
+                node.put("full.rows", total);
+                saveState(entity, node);
+                if (rows.size() < batchSize) {
+                    break;
+                }
+                sleepMs(fullSyncBatchSleepMs);
+            }
+            if (total >= fullSyncMaxRows && !first) {
+                truncated = true;
+            }
+            if (first) {
+                // 空表也要落一个空 pkl，避免预览时报文件不存在
+                pklService.write(pklPath, columns, new ArrayList<>());
+            }
             entity.setWatermark(maxValue(c, entity, entity.getPkField()));
         }
-        return rows.size();
+        entity.setPklPath(pklService.relative(pklPath));
+        node.put("full.done", true);
+        node.put("full.rows", total);
+        node.put("full.finishedAt", TimeUtil.now());
+        if (truncated) {
+            node.put("full.truncated", true);
+            log.warn("全量达到行数上限 {}，{} 只同步了前 {} 行", fullSyncMaxRows, tableKey, total);
+        }
+        saveState(entity, node);
+        // 表间休整，避免连续大表把源库 IO 打满
+        sleepMs(fullSyncTablePauseMs);
+        return total;
+    }
+
+    /** 暂停状态下阻塞等待，恢复后继续下一批。 */
+    private void awaitResume() {
+        while (paused) {
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /** 取表的列名，不读数据。 */
+    private List<String> readColumns(Connection c, String from) throws Exception {
+        List<String> columns = new ArrayList<>();
+        try (PreparedStatement ps = c.prepareStatement("SELECT TOP 0 * FROM " + from);
+             ResultSet rs = ps.executeQuery()) {
+            ResultSetMetaData md = rs.getMetaData();
+            for (int i = 1; i <= md.getColumnCount(); i++) {
+                columns.add(md.getColumnLabel(i));
+            }
+        }
+        return columns;
+    }
+
+    /** 断点游标从 JSON 里读回来是字符串，数字型主键按数值传递，其它按字符串由数据库隐式转换。 */
+    private Object cursorValue(String cursor) {
+        try {
+            return new BigDecimal(cursor);
+        } catch (Exception e) {
+            return cursor;
+        }
+    }
+
+    private void sleepMs(long millis) {
+        if (millis <= 0) {
+            return;
+        }
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode readState(DataSourceTableEntity entity) {
+        String raw = entity.getSyncState();
+        if (raw != null && !raw.isBlank()) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode node = stateJson.readTree(raw);
+                if (node instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+                    return object;
+                }
+            } catch (Exception ignored) {
+                // 状态串损坏时按空状态处理
+            }
+        }
+        return stateJson.createObjectNode();
+    }
+
+    private void saveState(DataSourceTableEntity entity, com.fasterxml.jackson.databind.node.ObjectNode node) {
+        try {
+            entity.setSyncState(stateJson.writeValueAsString(node));
+        } catch (Exception e) {
+            log.debug("保存同步状态失败: {}", e.getMessage());
+        }
     }
 
     /** 兜底增量：无同步配置或订阅未启用时按主键水位追加（不含更新与删除）。 */

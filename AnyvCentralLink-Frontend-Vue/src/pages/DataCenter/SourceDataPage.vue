@@ -521,7 +521,7 @@ const STATUS_META: Record<string, { text: string; color: string }> = {
 const SYNC_MODE_LABEL: Record<string, string> = {
   CDC: 'CDC',
   SUB_TRIGGER: '订阅发布·触发器',
-  SUB_REPLICATION: '订阅发布·复制',
+  SUB_REPLICATION: '订阅发布·触发器',
   WATERMARK: '主键水位',
 };
 

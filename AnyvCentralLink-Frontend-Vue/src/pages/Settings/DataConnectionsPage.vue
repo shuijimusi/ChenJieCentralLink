@@ -233,7 +233,7 @@
         <a-form-item
           label="增量同步方式"
           name="syncMode"
-          extra="CDC 与订阅发布二选一；订阅发布可选同库触发器，或由系统自动建副本库与分发库并开启事务复制。"
+          extra="CDC 与订阅发布二选一；订阅发布走同库触发器 + 变更表，不建副本库。"
         >
           <a-radio-group v-model:value="form.syncMode">
             <a-radio-button value="CDC">CDC 变更捕获</a-radio-button>
@@ -243,25 +243,11 @@
         <template v-if="syncModeValue === 'PUBSUB'">
           <a-form-item
             label="发布方式"
-            name="pubsubType"
-            extra="触发器：变更表与业务表同库；事务复制：系统自动创建副本库、分发库、发布与推送订阅，需要源库账号 sysadmin 权限且 SQLServerAgent 已启动。"
+            extra="订阅发布固定使用同库触发器：在源表上建变更触发器、写同库变更表，由系统自动逐表启用，不创建副本库与分发库。"
           >
-            <a-radio-group v-model:value="form.pubsubType">
-              <a-radio-button value="SUB_TRIGGER">触发器</a-radio-button>
-              <a-radio-button value="SUB_REPLICATION">事务复制</a-radio-button>
-            </a-radio-group>
+            <span>同库触发器（无需从库）</span>
+
           </a-form-item>
-          <template v-if="form.pubsubType === 'SUB_REPLICATION'">
-            <a-form-item label="副本库" name="replicaDatabase" extra="留空自动创建 anyvcentrallink_replica，每张表复制到该库的副本表">
-              <a-input v-model:value="form.replicaDatabase" placeholder="anyvcentrallink_replica" />
-            </a-form-item>
-            <a-form-item label="分发库" name="distributionDatabase" extra="留空自动创建 distribution；服务器已注册分发时沿用现有分发库">
-              <a-input v-model:value="form.distributionDatabase" placeholder="distribution" />
-            </a-form-item>
-            <a-form-item label="发布名称" name="publicationName" extra="留空自动命名 aclink_pub_库名，同一源库可复用">
-              <a-input v-model:value="form.publicationName" placeholder="aclink_pub_库名" />
-            </a-form-item>
-          </template>
           <a-form-item label="采集间隔（秒）" name="intervalSeconds">
             <a-input v-model:value="form.intervalSeconds" type="number" :min="1" placeholder="15" />
           </a-form-item>
@@ -341,12 +327,11 @@ const KINGDEE_TYPES = ['金蝶K3(SQL Server)', '金蝶云星空(SQL Server)', '�
 const SYNC_MODE_LABEL: Record<string, string> = {
   CDC: 'CDC 变更捕获',
   SUB_TRIGGER: '订阅发布 · 触发器',
-  SUB_REPLICATION: '订阅发布 · 事务复制',
 };
 
-/** 连接上实际生效的增量方式：PUBSUB 时看具体发布方式。 */
+/** 连接上实际生效的增量方式：PUBSUB 时固定走同库触发器（事务复制已下架）。 */
 const connectionSyncMode = (record: ConnectionItem) =>
-  record.syncMode === 'PUBSUB' ? record.pubsubType || 'SUB_TRIGGER' : 'CDC';
+  record.syncMode === 'PUBSUB' ? 'SUB_TRIGGER' : 'CDC';
 
 const parseSyncOptions = (record: ConnectionItem): Record<string, unknown> => {
   if (!record.syncOptions) return {};
@@ -583,7 +568,8 @@ const openEdit = (record: ConnectionItem) => {
     ...record,
     ...parseSyncOptions(record),
     syncMode: record.syncMode || 'CDC',
-    pubsubType: record.pubsubType || 'SUB_TRIGGER',
+    // 历史事务复制连接统一回落为同库触发器
+    pubsubType: 'SUB_TRIGGER',
   });
   modalOpen.value = true;
 };
@@ -683,17 +669,19 @@ const submit = async () => {
     return;
   }
   const values: Record<string, any> = { ...form };
-  const { intervalSeconds, retentionDays, replicaDatabase, distributionDatabase, publicationName } = values;
+  const { intervalSeconds, retentionDays } = values;
   delete values.intervalSeconds;
   delete values.retentionDays;
   delete values.replicaDatabase;
   delete values.distributionDatabase;
   delete values.publicationName;
   const isPubsub = values.syncMode === 'PUBSUB';
-  if (!isPubsub) delete values.pubsubType;
+  // 事务复制已下架：订阅发布一律按同库触发器保存
+  if (isPubsub) values.pubsubType = 'SUB_TRIGGER';
+  else delete values.pubsubType;
   const syncOptions = {
     intervalSeconds,
-    ...(isPubsub ? { retentionDays, replicaDatabase, distributionDatabase, publicationName } : {}),
+    ...(isPubsub ? { retentionDays } : {}),
   };
   const connectionCategory = String(values.type || '').startsWith('金蝶') ? 'kingdee' : 'database';
   const payload = { ...values, category: connectionCategory, syncOptions: JSON.stringify(syncOptions) } as Partial<ConnectionItem>;

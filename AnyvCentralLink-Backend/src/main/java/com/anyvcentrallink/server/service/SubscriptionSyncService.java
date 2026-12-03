@@ -55,6 +55,10 @@ public class SubscriptionSyncService {
 
     public String resolveMode(DataSourceTableEntity entity) {
         String mode = entity.getSyncMode();
+        // 事务复制已下架（spec107）：表上残留的 SUB_REPLICATION 一律按同库触发器执行
+        if (SyncMode.SUB_REPLICATION.equalsIgnoreCase(mode)) {
+            return SyncMode.SUB_TRIGGER;
+        }
         if (isKnownMode(mode)) {
             return mode.toUpperCase();
         }
@@ -109,7 +113,8 @@ public class SubscriptionSyncService {
         try {
             switch (mode) {
                 case SyncMode.SUB_TRIGGER -> enableTrigger(entity, conn);
-                case SyncMode.SUB_REPLICATION -> enableReplication(entity, conn);
+                case SyncMode.SUB_REPLICATION -> throw new IllegalStateException(
+                        "事务复制已停用：平台不再创建副本库与分发库，请改用「订阅发布·触发器」或 CDC");
                 default -> enableCdc(entity, conn);
             }
         } catch (Exception e) {
@@ -138,7 +143,8 @@ public class SubscriptionSyncService {
             String mode = resolveMode(entity);
             try {
                 if (SyncMode.SUB_REPLICATION.equals(mode)) {
-                    dropReplication(entity, conn);
+                    // 事务复制已下架：不再触碰副本库/分发库，残留对象保留由 DBA 手工清理
+                    log.info("事务复制已停用，跳过复制对象清理: {}", entity.getTableName());
                 } else if (SyncMode.SUB_TRIGGER.equals(mode)) {
                     dropTrigger(entity, conn);
                 }
@@ -159,7 +165,8 @@ public class SubscriptionSyncService {
         try {
             int affected = switch (mode) {
                 case SyncMode.SUB_TRIGGER -> pollTrigger(entity, conn);
-                case SyncMode.SUB_REPLICATION -> pollReplication(entity, conn);
+                case SyncMode.SUB_REPLICATION -> throw new IllegalStateException(
+                        "事务复制已停用：平台不再创建副本库与分发库，请改用「订阅发布·触发器」或 CDC");
                 default -> pollCdc(entity, conn);
             };
             ObjectNode node = state(entity);
@@ -433,7 +440,9 @@ public class SubscriptionSyncService {
         }
     }
 
-    /* --------------------- 订阅发布：原生事务复制 --------------------- */
+    /* --------------------- 订阅发布：原生事务复制（已下架，spec107） ---------------------
+     * 本平台不需要从库：不再创建副本库、分发库、发布与推送订阅，入口处已统一回落为同库触发器。
+     * 以下实现仅保留备查，正常流程不会调用。 */
 
     private void enableReplication(DataSourceTableEntity entity, DataConnectionEntity conn) throws Exception {
         Map<String, Object> options = jdbc.options(conn);

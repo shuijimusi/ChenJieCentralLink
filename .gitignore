@@ -10,6 +10,7 @@
 # 前端
 /AnyvCentralLink-Frontend-Vue/node_modules/
 /AnyvCentralLink-Frontend-Vue/dist/
+/AnyvCentralLink-Frontend-Vue/dist_old_*/
 /AnyvCentralLink-Frontend-Vue/*.timestamp-*.mjs
 /AnyvCentralLink-Frontend-Vue/.vite/
 
