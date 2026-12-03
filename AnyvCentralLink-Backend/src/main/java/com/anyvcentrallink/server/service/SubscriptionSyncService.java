@@ -137,10 +137,11 @@ public class SubscriptionSyncService {
         if (conn != null) {
             String mode = resolveMode(entity);
             try {
-                if (SyncMode.SUB_REPLICATION.equals(mode)) {
-                    dropReplication(entity, conn);
-                } else if (SyncMode.SUB_TRIGGER.equals(mode)) {
+                if (SyncMode.SUB_TRIGGER.equals(mode)) {
                     dropTrigger(entity, conn);
+                } else if (SyncMode.SUB_REPLICATION.equals(mode)) {
+                    // 单库模式：历史事务复制的副本库/分发库不再访问，避免连接第二个数据库。
+                    log.info("历史事务复制配置 {} 不再清理副本库，仅关闭本地状态", entity.getTableName());
                 }
             } catch (Exception e) {
                 log.warn("移除订阅对象失败 {}: {}", entity.getTableName(), e.getMessage());
@@ -159,7 +160,8 @@ public class SubscriptionSyncService {
         try {
             int affected = switch (mode) {
                 case SyncMode.SUB_TRIGGER -> pollTrigger(entity, conn);
-                case SyncMode.SUB_REPLICATION -> pollReplication(entity, conn);
+                case SyncMode.SUB_REPLICATION -> throw new IllegalStateException(
+                        "已统一为单库模式：历史事务复制（副本库/分发库）已停用，请在数据源表上重新启用 CDC 或订阅发布（触发器）");
                 default -> pollCdc(entity, conn);
             };
             ObjectNode node = state(entity);
