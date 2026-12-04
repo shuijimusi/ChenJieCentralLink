@@ -20,7 +20,24 @@
           </a-button>
         </div>
         <div class="lp-searchBox">
-          <SearchOutlined class="lp-searchIcon" />
+          <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <span class="lp-searchLead">
+              <SearchOutlined class="lp-searchIcon" />
+              <DownOutlined class="lp-searchCaret" />
+            </span>
+            <template #overlay>
+              <div class="lp-searchScopeMenu">
+                <div
+                  v-for="option in SEARCH_FIELD_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-searchScopeItem', searchField === option.value ? 'is-active' : '']"
+                  @click="setSearchField(option.value)"
+                >
+                  {{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
           <a-input
             :value="folderKeyword"
             placeholder="搜索全部"
@@ -53,7 +70,75 @@
           </a-dropdown>
         </div>
         <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
+          <div v-if="searchMode" class="lp-searchResults">
+            <div
+              v-for="item in searchResults"
+              :key="item.key"
+              class="lp-searchResult"
+              @click="onSearchResultClick(item)"
+            >
+              <span class="lp-searchResultIcon">
+                <TableOutlined v-if="item.type === 'table'" style="color: #247fff; font-size: 15px" />
+                <DatabaseOutlined
+                  v-else-if="item.type === 'conn'"
+                  style="color: #247fff; font-size: 14px"
+                />
+                <FolderFilled v-else style="color: #fab007; font-size: 15px" />
+              </span>
+              <span class="lp-searchResultText">
+                <span class="lp-searchResultName" :title="item.title">
+                  <span
+                    v-for="(part, index) in highlightParts(item.title)"
+                    :key="index"
+                    :class="part.match ? 'lp-kw' : ''"
+                    >{{ part.text }}</span
+                  >
+                </span>
+                <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+              </span>
+              <span class="lp-treeActions" @click.stop>
+                <span
+                  v-if="item.type === 'conn' || item.type === 'folder'"
+                  class="lp-treeAction"
+                  title="新建文件夹"
+                  @click="createSubFolder(item)"
+                >
+                  <PlusOutlined style="font-size: 11px" />
+                </span>
+                <a-dropdown
+                  v-if="item.type !== 'conn'"
+                  trigger="click"
+                  placement="bottomRight"
+                  :overlay-style="{ zIndex: 2100 }"
+                >
+                  <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info) => onTreeMenu(info, item)">
+                      <template v-if="item.type === 'table'">
+                        <a-menu-item key="move">
+                          <template #icon><FolderFilled style="font-size: 16px" /></template>
+                          移动到
+                        </a-menu-item>
+                      </template>
+                      <template v-else>
+                        <a-menu-item key="rename">
+                          <template #icon><EditOutlined style="font-size: 16px" /></template>
+                          重命名
+                        </a-menu-item>
+                        <a-menu-item key="delete" danger>
+                          <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                          删除
+                        </a-menu-item>
+                      </template>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+              </span>
+            </div>
+            <div v-if="!searchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+          </div>
           <a-tree
+            v-else
             block-node
             :tree-data="treeData"
             :selected-keys="[selectedKey]"
@@ -602,6 +687,7 @@ import {
   ApartmentOutlined,
   DatabaseOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   EyeOutlined,
   FilterOutlined,
@@ -742,6 +828,17 @@ const page = ref(1);
 const pageSize = ref(20);
 const loading = ref(false);
 const folderKeyword = ref('');
+
+const SEARCH_FIELD_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'name', label: '按名称' },
+  { value: 'desc', label: '按描述' },
+] as const;
+
+const searchField = ref<'all' | 'name' | 'desc'>('all');
+const setSearchField = (field: 'all' | 'name' | 'desc') => {
+  searchField.value = field;
+};
 
 const connections = ref<ConnectionItem[]>([]);
 const roles = ref<string[]>([]);
@@ -1034,8 +1131,7 @@ const tablesByConnectionFolder = computed(() => {
   return map;
 });
 
-const treeData = computed<any[]>(() => {
-  const kw = folderKeyword.value.trim();
+const buildTree = (kw: string) => {
   const matches = (name: string) => !kw || name.includes(kw);
   const tablesOf = (connectionId: string, folder: string) =>
     (tablesByConnectionFolder.value.get(`${connectionId}\u0000${folder}`) ?? []).filter((row) =>
@@ -1104,6 +1200,31 @@ const treeData = computed<any[]>(() => {
     }));
 
   return [{ key: 'all', title: '所有数据源', type: 'root', children: connectionTree.length ? connectionTree : undefined }];
+};
+
+const treeData = computed<any[]>(() => buildTree(folderKeyword.value.trim()));
+
+/** spec137：搜索时使用扁平结果（名称 + 路径），按字段过滤 */
+const searchResults = computed<any[]>(() => {
+  const kw = folderKeyword.value.trim();
+  if (!kw) return [];
+  const field = searchField.value;
+  const hit = (title: string, subtitle: string) => {
+    if (field === 'name') return title.includes(kw);
+    if (field === 'desc') return subtitle.includes(kw);
+    return title.includes(kw) || subtitle.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: any[]) => {
+    nodes.forEach((node) => {
+      if (node.type !== 'root' && hit(String(node.title ?? ''), String(node.subtitle ?? ''))) {
+        out.push(node);
+      }
+      if (Array.isArray(node.children)) walk(node.children);
+    });
+  };
+  walk(buildTree(''));
+  return out;
 });
 
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
@@ -1191,6 +1312,17 @@ const selectDatabasePath = (path: string) => {
 
 const onExpand = (keys: (string | number)[]) => {
   expandedKeys.value = keys;
+};
+
+/** spec137：点击扁平搜索结果 —— 表预览，连接/文件夹清空搜索后进入 */
+const onSearchResultClick = (item: any) => {
+  if (item.type === 'table' && item.tableId) {
+    const row = treeTables.value.find((entry) => entry.id === item.tableId);
+    if (row) void openPreview(row);
+    return;
+  }
+  folderKeyword.value = '';
+  nextTick(() => onTreeSelect([item.key], { node: item }));
 };
 
 const onTreeSelect = (_keys: (string | number)[], info: any) => {

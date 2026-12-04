@@ -7,11 +7,55 @@
     <div class="lp-resource">
       <div class="lp-resourceLeft">
         <div class="lp-searchBox">
-          <SearchOutlined class="lp-searchIcon" />
+          <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <span class="lp-searchLead">
+              <SearchOutlined class="lp-searchIcon" />
+              <DownOutlined class="lp-searchCaret" />
+            </span>
+            <template #overlay>
+              <div class="lp-searchScopeMenu">
+                <div
+                  v-for="option in SEARCH_FIELD_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-searchScopeItem', searchField === option.value ? 'is-active' : '']"
+                  @click="searchField = option.value"
+                >
+                  {{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
           <a-input v-model:value="treeKeyword" placeholder="搜索连接 / 库 / 表" allow-clear />
         </div>
-        <div class="lp-tree lp-treeBox lp-treeHideSwitcher">
+        <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
+          <div v-if="searchMode" class="lp-searchResults">
+            <div
+              v-for="item in searchResults"
+              :key="item.key"
+              class="lp-searchResult is-plain"
+              @click="onSearchResultClick(item)"
+            >
+              <span class="lp-searchResultIcon">
+                <FolderFilled v-if="item.type === 'folder'" style="color: #f7b500; font-size: 14px" />
+                <TableOutlined v-else-if="item.type === 'table'" style="color: #247fff; font-size: 15px" />
+                <DatabaseOutlined v-else style="color: #247fff; font-size: 14px" />
+              </span>
+              <span class="lp-searchResultText">
+                <span class="lp-searchResultName" :title="item.title">
+                  <span
+                    v-for="(part, index) in highlightParts(String(item.title))"
+                    :key="index"
+                    :class="part.match ? 'lp-kw' : ''"
+                    >{{ part.text }}</span
+                  >
+                </span>
+                <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+              </span>
+            </div>
+            <div v-if="!searchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+          </div>
           <a-tree
+            v-else
             block-node
             :tree-data="treeData"
             :selected-keys="[selectedKey]"
@@ -120,10 +164,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import {
   DatabaseOutlined,
+  DownOutlined,
   FileTextOutlined,
   FolderFilled,
   HomeFilled,
@@ -188,16 +233,39 @@ const TYPE_OPTIONS = [
 
 const filterMap = new Map<string, Filter>();
 
-const matchesTreeKeyword = (text: string) => {
-  const kw = treeKeyword.value.trim().toLowerCase();
-  return !kw || text.toLowerCase().includes(kw);
+const SEARCH_FIELD_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'name', label: '按名称' },
+  { value: 'desc', label: '按描述' },
+] as const;
+const searchField = ref<'all' | 'name' | 'desc'>('all');
+const searchMode = computed(() => treeKeyword.value.trim().length > 0);
+
+/** 搜索结果里把命中的关键词高亮 */
+const highlightParts = (text: string) => {
+  const kw = treeKeyword.value.trim();
+  if (!kw) return [{ text, match: false }];
+  const parts: { text: string; match: boolean }[] = [];
+  let rest = text;
+  let index = rest.indexOf(kw);
+  while (index >= 0) {
+    if (index > 0) parts.push({ text: rest.slice(0, index), match: false });
+    parts.push({ text: kw, match: true });
+    rest = rest.slice(index + kw.length);
+    index = rest.indexOf(kw);
+  }
+  if (rest) parts.push({ text: rest, match: false });
+  return parts.length ? parts : [{ text, match: false }];
 };
+
+const matchesKeyword = (text: string, kw: string) => !kw || text.toLowerCase().includes(kw);
 
 /** 把扁平表按 folder 路径还原成文件夹树 + 表叶子。 */
 const renderTables = (
   items: FolderItem[],
   kind: 'source' | 'custom',
   scope: string,
+  rawKw: string,
 ): any[] => {
   interface FolderNode {
     name: string;
@@ -227,7 +295,7 @@ const renderTables = (
   });
   const walk = (node: FolderNode): any[] => {
     const folders = Array.from(node.children.values())
-      .filter((child) => matchesTreeKeyword(child.name) || hasMatchingTable(child))
+      .filter((child) => matchesKeyword(child.name, rawKw) || hasMatchingTable(child))
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
       .map((child) => {
         const key = `folder:${scope}:${child.path}`;
@@ -246,7 +314,7 @@ const renderTables = (
         };
       });
     const leaves = node.tables
-      .filter((item) => matchesTreeKeyword(item.name))
+      .filter((item) => matchesKeyword(item.name, rawKw))
       .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
       .map((item) => {
         const key = `table:${kind}:${item.id}`;
@@ -256,7 +324,7 @@ const renderTables = (
     return [...folders, ...leaves];
   };
   const hasMatchingTable = (node: FolderNode): boolean =>
-    node.tables.some((item) => matchesTreeKeyword(item.name)) ||
+    node.tables.some((item) => matchesKeyword(item.name, rawKw)) ||
     Array.from(node.children.values()).some(hasMatchingTable);
   const collectTableIds = (node: FolderNode): string[] => [
     ...node.tables.map((item) => item.id),
@@ -270,7 +338,7 @@ const parseScope = (scope: string): Filter => {
   return { connectionName, databaseName };
 };
 
-const treeData = computed(() => {
+const buildSyncTree = (rawKw: string) => {
   filterMap.clear();
   const customNode = {
     key: 'custom',
@@ -280,6 +348,7 @@ const treeData = computed(() => {
       customTables.value.map((item) => ({ id: item.id, name: item.name, folder: item.folder })),
       'custom',
       'custom||',
+      rawKw,
     ),
   };
   filterMap.set('custom', { tableKind: 'custom' });
@@ -322,6 +391,7 @@ const treeData = computed(() => {
               })),
               'source',
               `${group.name}||${database}`,
+              rawKw,
             ),
           };
         });
@@ -334,6 +404,34 @@ const treeData = computed(() => {
     });
 
   return [{ key: 'all', title: '全部日志', type: 'root', children: [customNode, ...connectionNodes] }];
+};
+
+const treeData = computed(() => buildSyncTree(treeKeyword.value));
+
+/** 只读页：搜索时展示扁平结果（名称 + 路径），不提供行操作 */
+const searchResults = computed<any[]>(() => {
+  const kw = treeKeyword.value.trim().toLowerCase();
+  if (!kw) return [];
+  const field = searchField.value;
+  const hit = (title: string, subtitle: string) => {
+    const name = title.toLowerCase();
+    const path = subtitle.toLowerCase();
+    if (field === 'name') return name.includes(kw);
+    if (field === 'desc') return path.includes(kw);
+    return name.includes(kw) || path.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: any[], parents: string[]) => {
+    nodes.forEach((node) => {
+      const subtitle = ['全部日志', ...parents].join(' / ');
+      if (node.type !== 'root' && hit(String(node.title ?? ''), subtitle)) {
+        out.push({ ...node, subtitle });
+      }
+      if (Array.isArray(node.children)) walk(node.children, [...parents, String(node.title ?? '')]);
+    });
+  };
+  walk(buildSyncTree(''), []);
+  return out;
 });
 
 const filteredLogs = computed(() => {
@@ -455,6 +553,14 @@ const onSelect = (keys: any[], info: any) => {
 };
 const selectAll = () => {
   updateSelection('all', '');
+};
+
+/** 点击扁平搜索结果 —— 清空搜索并切换到对应节点 */
+const onSearchResultClick = (item: any) => {
+  const key = String(item.key ?? '');
+  if (!key) return;
+  treeKeyword.value = '';
+  nextTick(() => updateSelection(key, String(item.title ?? '')));
 };
 
 onMounted(loadAll);

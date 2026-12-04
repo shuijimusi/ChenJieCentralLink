@@ -201,7 +201,24 @@
             </a-button>
           </div>
           <div class="lp-searchBox">
-            <SearchOutlined class="lp-searchIcon" />
+            <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+              <span class="lp-searchLead">
+                <SearchOutlined class="lp-searchIcon" />
+                <DownOutlined class="lp-searchCaret" />
+              </span>
+              <template #overlay>
+                <div class="lp-searchScopeMenu">
+                  <div
+                    v-for="option in SEARCH_FIELD_OPTIONS"
+                    :key="option.value"
+                    :class="['lp-searchScopeItem', toolsSearchField === option.value ? 'is-active' : '']"
+                    @click="toolsSearchField = option.value"
+                  >
+                    {{ option.label }}
+                  </div>
+                </div>
+              </template>
+            </a-dropdown>
             <a-input
               :value="keyword"
               placeholder="搜索全部"
@@ -234,7 +251,53 @@
             </a-dropdown>
           </div>
           <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', toolsSearchMode ? 'is-searching' : '']">
+            <div v-if="toolsSearchMode" class="lp-searchResults">
+              <div
+                v-for="item in toolsSearchResults"
+                :key="item.key"
+                :class="['lp-searchResult', item.type === 'tool' ? 'is-plain' : '']"
+                @click="onToolSearchResultClick(item)"
+              >
+                <span class="lp-searchResultIcon">
+                  <ApiOutlined v-if="item.type === 'tool'" style="font-size: 14px; color: #3b82f6" />
+                  <FolderFilled v-else style="color: #fab007; font-size: 15px" />
+                </span>
+                <span class="lp-searchResultText">
+                  <span class="lp-searchResultName" :title="item.title">
+                    <span
+                      v-for="(part, index) in highlightParts(String(item.title), keyword)"
+                      :key="index"
+                      :class="part.match ? 'lp-kw' : ''"
+                      >{{ part.text }}</span
+                    >
+                  </span>
+                  <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+                </span>
+                <span v-if="item.type === 'folder'" class="lp-treeActions" @click.stop>
+                  <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(item.key))">
+                    <PlusOutlined style="font-size: 11px" />
+                  </span>
+                  <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
+                    <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
+                    <template #overlay>
+                      <a-menu @click="(info: any) => onFolderMenu(info, String(item.key))">
+                        <a-menu-item key="rename">
+                          <template #icon><EditOutlined style="font-size: 16px" /></template>
+                          重命名
+                        </a-menu-item>
+                        <a-menu-item key="delete" danger>
+                          <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                          删除
+                        </a-menu-item>
+                      </a-menu>
+                    </template>
+                  </a-dropdown>
+                </span>
+              </div>
+              <div v-if="!toolsSearchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+            </div>
             <a-tree
+              v-else
               block-node
               :tree-data="toolsTreeData"
               :selected-keys="[selectedFolder]"
@@ -476,7 +539,24 @@
     <div v-if="view === 'logs'" class="lp-resource">
       <div class="lp-resourceLeft">
         <div class="lp-searchBox">
-          <SearchOutlined class="lp-searchIcon" />
+          <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <span class="lp-searchLead">
+              <SearchOutlined class="lp-searchIcon" />
+              <DownOutlined class="lp-searchCaret" />
+            </span>
+            <template #overlay>
+              <div class="lp-searchScopeMenu">
+                <div
+                  v-for="option in SEARCH_FIELD_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-searchScopeItem', logSearchField === option.value ? 'is-active' : '']"
+                  @click="logSearchField = option.value"
+                >
+                  {{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
           <a-input
             :value="logKeyword"
             placeholder="搜索全部"
@@ -509,7 +589,33 @@
           </a-dropdown>
         </div>
         <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', logsSearchMode ? 'is-searching' : '']">
+          <div v-if="logsSearchMode" class="lp-searchResults">
+            <div
+              v-for="item in logsSearchResults"
+              :key="item.key"
+              class="lp-searchResult is-plain"
+              @click="onLogSearchResultClick(item)"
+            >
+              <span class="lp-searchResultIcon">
+                <ApiOutlined v-if="item.type === 'tool'" style="font-size: 14px; color: #3b82f6" />
+                <FolderFilled v-else style="color: #fab007; font-size: 15px" />
+              </span>
+              <span class="lp-searchResultText">
+                <span class="lp-searchResultName" :title="item.title">
+                  <span
+                    v-for="(part, index) in highlightParts(String(item.title), logKeyword)"
+                    :key="index"
+                    :class="part.match ? 'lp-kw' : ''"
+                    >{{ part.text }}</span
+                  >
+                </span>
+                <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+              </span>
+            </div>
+            <div v-if="!logsSearchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+          </div>
           <a-tree
+            v-else
             block-node
             :tree-data="logsTreeData"
             :selected-keys="[logSelection.key]"
@@ -717,6 +823,7 @@ import {
   CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   FileTextOutlined,
   FilterOutlined,
@@ -884,6 +991,13 @@ const rows = ref<McpTool[]>([]);
 const total = ref(0);
 const loading = ref(false);
 const keyword = ref('');
+const SEARCH_FIELD_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'name', label: '按名称' },
+  { value: 'desc', label: '按描述' },
+] as const;
+const toolsSearchField = ref<'all' | 'name' | 'desc'>('all');
+const logSearchField = ref<'all' | 'name' | 'desc'>('all');
 const statusFilter = ref('all');
 const sortMode = ref('default');
 const filterOpen = ref(false);
@@ -1702,8 +1816,8 @@ const settingColumns = [
   },
 ];
 
-const toolsTreeData = computed(() => {
-  const kw = keyword.value.trim().toLowerCase();
+const buildToolsTree = (rawKw: string) => {
+  const kw = rawKw.trim().toLowerCase();
   const matches = (name: string) => !kw || name.toLowerCase().includes(kw);
   const toolNodes = (folder: string) =>
     allTools.value
@@ -1729,6 +1843,33 @@ const toolsTreeData = computed(() => {
       }));
   const children = [...convert(folderTree.value), ...toolNodes('')];
   return [{ key: 'all', title: '全部工具', type: 'root', children: children.length ? children : undefined }];
+};
+
+const toolsTreeData = computed(() => buildToolsTree(keyword.value));
+
+/** 搜索时使用扁平结果（名称 + 路径），按字段过滤 */
+const toolsSearchResults = computed<any[]>(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  if (!kw) return [];
+  const field = toolsSearchField.value;
+  const hit = (title: string, subtitle: string) => {
+    const name = title.toLowerCase();
+    const path = subtitle.toLowerCase();
+    if (field === 'name') return name.includes(kw);
+    if (field === 'desc') return path.includes(kw);
+    return name.includes(kw) || path.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: any[]) => {
+    nodes.forEach((node) => {
+      if (node.type !== 'root' && hit(String(node.title ?? ''), String(node.subtitle ?? ''))) {
+        out.push(node);
+      }
+      if (Array.isArray(node.children)) walk(node.children);
+    });
+  };
+  walk(buildToolsTree(''));
+  return out;
 });
 
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
@@ -1745,8 +1886,8 @@ watch(toolsTreeData, () => {
 
 onUnmounted(() => unbindRenameOutside());
 
-const logsTreeData = computed(() => {
-  const kw = logKeyword.value.trim().toLowerCase();
+const buildLogsTree = (rawKw: string) => {
+  const kw = rawKw.trim().toLowerCase();
   const toolMatches = (tool: McpTool) =>
     !kw || tool.name.toLowerCase().includes(kw) || tool.toolName.toLowerCase().includes(kw);
   const convert = (nodes: FolderTreeNode[]): any[] => {
@@ -1788,6 +1929,33 @@ const logsTreeData = computed(() => {
     }));
   const children = [...convert(folderTree.value), ...looseTools];
   return [{ key: 'all', title: '全部调用', type: 'root', children: children.length ? children : undefined }];
+};
+
+const logsTreeData = computed(() => buildLogsTree(logKeyword.value));
+
+/** 调用日志为只读页：搜索时只做扁平结果展示，不提供行操作 */
+const logsSearchResults = computed<any[]>(() => {
+  const kw = logKeyword.value.trim().toLowerCase();
+  if (!kw) return [];
+  const field = logSearchField.value;
+  const hit = (title: string, subtitle: string) => {
+    const name = title.toLowerCase();
+    const path = subtitle.toLowerCase();
+    if (field === 'name') return name.includes(kw);
+    if (field === 'desc') return path.includes(kw);
+    return name.includes(kw) || path.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: any[]) => {
+    nodes.forEach((node) => {
+      if (node.type !== 'root' && hit(String(node.title ?? ''), String(node.subtitle ?? ''))) {
+        out.push(node);
+      }
+      if (Array.isArray(node.children)) walk(node.children);
+    });
+  };
+  walk(buildLogsTree(''));
+  return out;
 });
 
 const onToolTreeSelect = (_keys: (string | number)[], info: any) => {
@@ -1821,6 +1989,39 @@ const onLogTreeSelect = (_keys: (string | number)[], info: any) => {
     keys.push(cursor);
   }
   logExpandedKeys.value = Array.from(new Set([...logExpandedKeys.value, 'all', key, ...keys]));
+};
+
+/** 点击扁平搜索结果 —— 工具直接查看日志，文件夹清空搜索后进入 */
+const onToolSearchResultClick = (item: any) => {
+  if (item.type === 'tool') {
+    const tool = allTools.value.find((row) => row.id === item.toolId);
+    if (tool) openDetail(tool);
+    return;
+  }
+  const path = String(item.key ?? '');
+  if (!path) return;
+  keyword.value = '';
+  nextTick(() => selectFolder(path));
+};
+
+const onLogSearchResultClick = (item: any) => {
+  const key = String(item.key ?? '');
+  if (item.type === 'tool') {
+    logSelection.value = { key, kind: 'tool', toolName: item.toolName };
+    return;
+  }
+  if (!key) return;
+  logKeyword.value = '';
+  nextTick(() => {
+    logSelection.value = { key, kind: 'folder', path: key };
+    const keys: string[] = [];
+    let cursor = key;
+    while (cursor.includes('/')) {
+      cursor = parentPathOf(cursor);
+      keys.push(cursor);
+    }
+    logExpandedKeys.value = Array.from(new Set([...logExpandedKeys.value, 'all', key, ...keys]));
+  });
 };
 
 const selectAllLogs = () => {

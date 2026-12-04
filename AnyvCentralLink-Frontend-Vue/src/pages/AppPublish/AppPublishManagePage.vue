@@ -28,7 +28,24 @@
           </a-button>
         </div>
         <div class="lp-searchBox">
-          <SearchOutlined class="lp-searchIcon" />
+          <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <span class="lp-searchLead">
+              <SearchOutlined class="lp-searchIcon" />
+              <DownOutlined class="lp-searchCaret" />
+            </span>
+            <template #overlay>
+              <div class="lp-searchScopeMenu">
+                <div
+                  v-for="option in SEARCH_FIELD_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-searchScopeItem', searchField === option.value ? 'is-active' : '']"
+                  @click="setSearchField(option.value)"
+                >
+                  {{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
           <a-input
             :value="treeKeyword"
             placeholder="搜索全部"
@@ -61,7 +78,60 @@
           </a-dropdown>
         </div>
         <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
+          <div v-if="searchMode" class="lp-searchResults">
+            <div
+              v-for="item in searchResults"
+              :key="item.key"
+              :class="['lp-searchResult', item.type === 'app' ? 'is-plain' : '']"
+              @click="onSearchResultClick(item)"
+            >
+              <span class="lp-searchResultIcon">
+                <AppstoreOutlined
+                  v-if="item.type === 'app'"
+                  style="color: #247fff; font-size: 14px"
+                />
+                <FolderFilled v-else style="color: #fab007; font-size: 15px" />
+              </span>
+              <span class="lp-searchResultText">
+                <span class="lp-searchResultName" :title="item.title">
+                  <span
+                    v-for="(part, index) in highlightParts(String(item.title))"
+                    :key="index"
+                    :class="part.match ? 'lp-kw' : ''"
+                    >{{ part.text }}</span
+                  >
+                </span>
+                <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
+              </span>
+              <span v-if="item.type === 'folder'" class="lp-treeActions" @click.stop>
+                <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(item.key))">
+                  <PlusOutlined style="font-size: 11px" />
+                </span>
+                <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
+                  <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info: any) => onFolderMenu(info, String(item.key))">
+                      <a-menu-item key="rename">
+                        <template #icon><EditOutlined style="font-size: 16px" /></template>
+                        重命名
+                      </a-menu-item>
+                      <a-menu-item key="move">
+                        <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
+                        移动到
+                      </a-menu-item>
+                      <a-menu-item key="delete" danger>
+                        <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                        删除
+                      </a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
+              </span>
+            </div>
+            <div v-if="!searchResults.length" class="lp-searchEmpty">没有匹配的数据</div>
+          </div>
           <a-tree
+            v-else
             block-node
             :tree-data="treeData"
             :selected-keys="[selectedFolder]"
@@ -509,6 +579,7 @@ import {
   CopyOutlined,
   DeleteOutlined,
   DownloadOutlined,
+  DownOutlined,
   EditOutlined,
   EyeOutlined,
   FileTextOutlined,
@@ -608,7 +679,7 @@ const parentPathOf = (path: string) => (path.includes('/') ? path.slice(0, path.
 const leafName = (path: string) => path.split('/').pop() || path;
 const byText = (a?: string, b?: string) => String(a ?? '').localeCompare(String(b ?? ''), 'zh-CN');
 const highlightParts = (text: string) => {
-  const key = treeSearch.value.trim();
+  const key = treeKeyword.value.trim();
   if (!key) return [{ text, match: false }];
   const parts: { text: string; match: boolean }[] = [];
   const lower = text.toLowerCase();
@@ -634,6 +705,17 @@ const loading = ref(false);
 const keyword = ref('');
 const treeKeyword = ref('');
 const treeSearch = ref('');
+
+const SEARCH_FIELD_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'name', label: '按名称' },
+  { value: 'desc', label: '按描述' },
+] as const;
+
+const searchField = ref<'all' | 'name' | 'desc'>('all');
+const setSearchField = (field: 'all' | 'name' | 'desc') => {
+  searchField.value = field;
+};
 const filterOpen = ref(false);
 const sortMode = ref('default');
 const statusFilter = ref('all');
@@ -672,7 +754,7 @@ const permActive = ref<string | undefined>(undefined);
 const tableSize = computed(() =>
   density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
 );
-const searchMode = computed(() => !!treeSearch.value);
+const searchMode = computed(() => treeKeyword.value.trim().length > 0);
 const sortedRows = computed(() => {
   const list = [...rows.value];
   if (sortMode.value === 'created') return list.sort((a, b) => byText(b.createdAt, a.createdAt));
@@ -1406,8 +1488,8 @@ const columns = [
   },
 ];
 
-const treeData = computed(() => {
-  const matches = (name: string) => !treeSearch.value || name.includes(treeSearch.value);
+const buildTree = (kw: string) => {
+  const matches = (name: string) => !kw || name.includes(kw);
   const appNodes = (folder: string) =>
     allApps.value
       .filter((app) => (app.folder || '').replace(/^\/+|\/+$/g, '') === folder && matches(app.name))
@@ -1440,6 +1522,31 @@ const treeData = computed(() => {
       children: children.length ? children : undefined,
     },
   ];
+};
+
+const treeData = computed(() => buildTree(treeSearch.value));
+
+/** spec137：搜索时使用扁平结果（名称 + 路径），按字段过滤 */
+const searchResults = computed<any[]>(() => {
+  const kw = treeKeyword.value.trim();
+  if (!kw) return [];
+  const field = searchField.value;
+  const hit = (title: string, subtitle: string) => {
+    if (field === 'name') return title.includes(kw);
+    if (field === 'desc') return subtitle.includes(kw);
+    return title.includes(kw) || subtitle.includes(kw);
+  };
+  const out: any[] = [];
+  const walk = (nodes: any[]) => {
+    nodes.forEach((node) => {
+      if (node.type !== 'root' && hit(String(node.title ?? ''), String(node.subtitle ?? ''))) {
+        out.push(node);
+      }
+      if (Array.isArray(node.children)) walk(node.children);
+    });
+  };
+  walk(buildTree(''));
+  return out;
 });
 
 /** 目录树刷新会重建节点，重命名期间把焦点补回输入框 */
@@ -1465,6 +1572,19 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   }
   const key = String(node.key ?? '');
   if (key) selectFolder(key);
+};
+
+/** 点击扁平搜索结果 —— 应用打开详情，文件夹清空搜索后进入 */
+const onSearchResultClick = (item: any) => {
+  if (item.type === 'app') {
+    const app = allApps.value.find((row) => row.id === item.appId);
+    if (app) openDetail(app);
+    return;
+  }
+  const path = String(item.key ?? '');
+  if (!path) return;
+  treeKeyword.value = '';
+  nextTick(() => selectFolder(path));
 };
 
 const moveFolderOptions = computed(() => {
