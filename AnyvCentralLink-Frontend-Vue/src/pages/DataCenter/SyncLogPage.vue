@@ -26,6 +26,32 @@
             </template>
           </a-dropdown>
           <a-input v-model:value="treeKeyword" placeholder="搜索连接 / 库 / 表" allow-clear />
+          <a-dropdown v-model:open="filterOpen" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+            <FilterOutlined
+              :class="['lp-searchSuffix', statusFilter !== 'all' || typeFilter !== 'all' ? 'is-active' : '']"
+            />
+            <template #overlay>
+              <div class="lp-filterPanel">
+                <div
+                  v-for="option in STATUS_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', statusFilter === option.value ? 'is-active' : '']"
+                  @click="setStatusFilter(option.value)"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+                <div class="lp-filterDivider" />
+                <div
+                  v-for="option in TYPE_OPTIONS"
+                  :key="option.value"
+                  :class="['lp-filterOption', typeFilter === option.value ? 'is-active' : '']"
+                  @click="setTypeFilter(option.value)"
+                >
+                  <span class="lp-filterDot" />{{ option.label }}
+                </div>
+              </div>
+            </template>
+          </a-dropdown>
         </div>
         <div :class="['lp-tree', 'lp-treeBox', 'lp-treeHideSwitcher', searchMode ? 'is-searching' : '']">
           <div v-if="searchMode" class="lp-searchResults">
@@ -170,6 +196,7 @@ import {
   DatabaseOutlined,
   DownOutlined,
   FileTextOutlined,
+  FilterOutlined,
   FolderFilled,
   HomeFilled,
   SearchOutlined,
@@ -239,7 +266,18 @@ const SEARCH_FIELD_OPTIONS = [
   { value: 'desc', label: '按描述' },
 ] as const;
 const searchField = ref<'all' | 'name' | 'desc'>('all');
+const filterOpen = ref(false);
 const searchMode = computed(() => treeKeyword.value.trim().length > 0);
+const setStatusFilter = (value: string) => {
+  statusFilter.value = value;
+  page.value = 1;
+  filterOpen.value = false;
+};
+const setTypeFilter = (value: string) => {
+  typeFilter.value = value;
+  page.value = 1;
+  filterOpen.value = false;
+};
 
 /** 搜索结果里把命中的关键词高亮 */
 const highlightParts = (text: string) => {

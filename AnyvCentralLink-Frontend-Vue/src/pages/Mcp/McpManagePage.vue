@@ -255,7 +255,7 @@
               <div
                 v-for="item in toolsSearchResults"
                 :key="item.key"
-                :class="['lp-searchResult', item.type === 'tool' ? 'is-plain' : '']"
+                class="lp-searchResult"
                 @click="onToolSearchResultClick(item)"
               >
                 <span class="lp-searchResultIcon">
@@ -273,17 +273,33 @@
                   </span>
                   <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
                 </span>
-                <span v-if="item.type === 'folder'" class="lp-treeActions" @click.stop>
-                  <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(item.key))">
+                <span class="lp-treeActions" @click.stop>
+                  <span
+                    v-if="item.type === 'folder'"
+                    class="lp-treeAction"
+                    title="新建子文件夹"
+                    @click="createFolderInline(String(item.key))"
+                  >
                     <PlusOutlined style="font-size: 11px" />
                   </span>
                   <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
-                      <a-menu @click="(info: any) => onFolderMenu(info, String(item.key))">
+                      <a-menu
+                        @click="
+                          (info: any) =>
+                            item.type === 'tool'
+                              ? onToolMenu(info, String(item.toolId))
+                              : onFolderMenu(info, String(item.key))
+                        "
+                      >
                         <a-menu-item key="rename">
                           <template #icon><EditOutlined style="font-size: 16px" /></template>
                           重命名
+                        </a-menu-item>
+                        <a-menu-item key="move">
+                          <template #icon><FolderFilled style="font-size: 16px" /></template>
+                          移动到
                         </a-menu-item>
                         <a-menu-item key="delete" danger>
                           <template #icon><DeleteOutlined style="font-size: 16px" /></template>
@@ -300,7 +316,7 @@
               v-else
               block-node
               :tree-data="toolsTreeData"
-              :selected-keys="[selectedFolder]"
+              :selected-keys="toolsSelectedKeys"
               v-model:expanded-keys="expandedKeys"
               @select="onToolTreeSelect"
             >
@@ -345,22 +361,34 @@
                       </span>
                     </template>
                   </span>
-                  <template v-if="renamingPath !== String(node.key) && node.type !== 'root' && node.type !== 'tool'">
+                  <template v-if="renamingPath !== String(node.key) && node.type !== 'root'">
                     <span class="lp-treeActions" @click.stop>
                       <span
+                        v-if="node.type !== 'tool'"
                         class="lp-treeAction"
                         title="新建子文件夹"
-                        @click="createFolderInline(node.type === 'root' ? '' : String(node.key))"
+                        @click="createFolderInline(String(node.key))"
                       >
                         <PlusOutlined :style="{ fontSize: '11px' }" />
                       </span>
                       <a-dropdown :trigger="['click']" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                         <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                         <template #overlay>
-                          <a-menu @click="(info: any) => onFolderMenu(info, String(node.key))">
+                          <a-menu
+                            @click="
+                              (info: any) =>
+                                node.type === 'tool'
+                                  ? onToolMenu(info, String(node.toolId))
+                                  : onFolderMenu(info, String(node.key))
+                            "
+                          >
                             <a-menu-item key="rename">
                               <template #icon><EditOutlined :style="{ fontSize: '16px' }" /></template>
                               重命名
+                            </a-menu-item>
+                            <a-menu-item key="move">
+                              <template #icon><FolderFilled :style="{ fontSize: '16px' }" /></template>
+                              移动到
                             </a-menu-item>
                             <a-menu-item key="delete" danger>
                               <template #icon><DeleteOutlined :style="{ fontSize: '16px' }" /></template>
@@ -747,6 +775,54 @@
     </div>
 
     <a-modal
+      class="lp-moveModal"
+      :width="540"
+      :title="
+        moveTool
+          ? `将工具【${moveTool.name}】移动到`
+          : moveTarget
+            ? `将文件夹【${leafName(moveTarget)}】移动到`
+            : '移动到'
+      "
+      :open="Boolean(moveTarget || moveTool)"
+      ok-text="确定"
+      cancel-text="取消"
+      @cancel="
+        () => {
+          moveTarget = null;
+          moveTool = null;
+        }
+      "
+      @ok="submitMove"
+    >
+      <a-input
+        class="lp-moveSearch"
+        placeholder="搜索"
+        :value="moveKeyword"
+        allow-clear
+        style="margin-top: 4px; margin-bottom: 8px"
+        @update:value="(value) => (moveKeyword = String(value))"
+      >
+        <template #prefix><SearchOutlined style="color: rgba(26, 26, 26, 0.45)" /></template>
+      </a-input>
+      <div class="lp-moveList">
+        <div :class="['lp-moveItem', moveTo === '' ? 'is-active' : '']" @click="moveTo = ''">
+          <HomeFilled class="lp-moveHome" />
+          <span class="lp-moveName">全部工具</span>
+        </div>
+        <div
+          v-for="path in moveFolderOptions"
+          :key="path"
+          :class="['lp-moveItem', moveTo === path ? 'is-active' : '']"
+          @click="moveTo = path"
+        >
+          <FolderFilled :style="{ color: '#fab007', fontSize: '14px' }" />
+          <span class="lp-moveName" :title="path">{{ leafName(path) }}</span>
+        </div>
+      </div>
+    </a-modal>
+
+    <a-modal
       :title="testTarget ? `测试调用 · ${testTarget.name}` : '测试调用'"
       :open="Boolean(testTarget)"
       :width="720"
@@ -1011,6 +1087,10 @@ const allTools = ref<McpTool[]>([]);
 const selectedFolder = ref('all');
 const expandedKeys = ref<(string | number)[]>(['all']);
 const renamingPath = ref<string | null>(null);
+const moveTool = ref<McpTool | null>(null);
+const moveTarget = ref<string | null>(null);
+const moveTo = ref('');
+const moveKeyword = ref('');
 const renameText = ref('');
 const renameDone = ref(false);
 const renameInput = ref<any>(null);
@@ -1289,6 +1369,8 @@ const sortedRows = computed(() => {
 
 const toolsSearchMode = computed(() => keyword.value.trim().length > 0);
 const logsSearchMode = computed(() => logKeyword.value.trim().length > 0);
+/** 重命名时把选中态落到当前行，便于看清正在编辑哪一行 */
+const toolsSelectedKeys = computed(() => (renamingPath.value ? [renamingPath.value] : [selectedFolder.value]));
 
 /** 搜索结果里把命中的关键词高亮 */
 const highlightParts = (text: string, rawKeyword: string) => {
@@ -1326,6 +1408,8 @@ const selectFolder = (path: string) => {
 
 /** 点击即建：在当前选中目录下新建文件夹，随后内联重命名（对齐企业数据页） */
 const createFolderInline = async (parent?: string) => {
+  // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
+  if (toolsSearchMode.value) keyword.value = '';
   const parentPath = parent !== undefined ? parent : selectedFolder.value === 'all' ? '' : selectedFolder.value;
   const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
   const path = parentPath ? `${parentPath}/新建文件夹_${suffix}` : `新建文件夹_${suffix}`;
@@ -1348,13 +1432,22 @@ const createFolderInline = async (parent?: string) => {
   startRename(path);
 };
 
-const startRename = (path: string) => {
+const beginRename = (key: string, text: string) => {
   renameDone.value = false;
-  renameText.value = leafName(path);
-  renamingPath.value = path;
+  renameText.value = text;
+  renamingPath.value = key;
   document.removeEventListener('mousedown', onRenameOutside, true);
   window.setTimeout(() => document.addEventListener('mousedown', onRenameOutside, true), 0);
   nextTick(() => focusRenameInput());
+};
+
+const startRename = (path: string) => beginRename(path, leafName(path));
+
+/** 工具行重命名：先退出搜索并选中所在目录，再进入编辑态 */
+const startToolRename = (tool: McpTool) => {
+  if (toolsSearchMode.value) keyword.value = '';
+  selectFolder(tool.folder || 'all');
+  beginRename(`tool:${tool.id}`, tool.name);
 };
 
 /** 点击重命名输入框以外的任何地方：立即退出编辑态（不依赖组件 blur） */
@@ -1404,6 +1497,21 @@ const commitRename = async (path: string, rawName: string) => {
   const name = rawName.trim();
   renamingPath.value = null;
   unbindRenameOutside();
+  // 工具行重命名
+  if (path.startsWith('tool:')) {
+    const tool = allTools.value.find((item) => item.id === path.slice(5));
+    if (!tool || !name || name === tool.name) return;
+    try {
+      await mcpApi.update(tool.id, { name });
+    } catch (error) {
+      message.error(`重命名失败：${(error as Error).message}`);
+      return;
+    }
+    await load();
+    if (detailTool.value?.id === tool.id) detailTool.value = { ...detailTool.value, name };
+    message.success('工具已重命名');
+    return;
+  }
   if (!name || name === leafName(path)) return;
   try {
     await mcpFolderApi.rename(path, name);
@@ -1421,9 +1529,83 @@ const commitRename = async (path: string, rawName: string) => {
 
 const onFolderMenu = (info: any, path: string) => {
   info?.domEvent?.stopPropagation?.();
-  if (info?.key === 'rename') startRename(path);
-  if (info?.key === 'delete') removeFolder(path);
+  if (info?.key === 'rename') {
+    // 搜索态下先退出搜索、选中该行，再进入编辑态
+    if (toolsSearchMode.value) keyword.value = '';
+    selectFolder(path);
+    nextTick(() => startRename(path));
+  } else if (info?.key === 'move') {
+    moveTool.value = null;
+    moveTarget.value = path;
+    moveTo.value = '';
+    moveKeyword.value = '';
+  } else if (info?.key === 'delete') {
+    removeFolder(path);
+  }
 };
+
+/** 工具行三点菜单：重命名 / 移动到 / 删除 */
+const onToolMenu = (info: any, toolId: string) => {
+  info?.domEvent?.stopPropagation?.();
+  const tool = allTools.value.find((item) => item.id === toolId);
+  if (!tool) return;
+  if (info.key === 'rename') {
+    startToolRename(tool);
+  } else if (info.key === 'move') {
+    moveTarget.value = null;
+    moveTool.value = tool;
+    moveTo.value = tool.folder || '';
+    moveKeyword.value = '';
+  } else if (info.key === 'delete') {
+    remove(tool);
+  }
+};
+
+const submitMove = async () => {
+  if (moveTool.value) {
+    const tool = moveTool.value;
+    if (moveTo.value === (tool.folder || '')) {
+      moveTool.value = null;
+      message.info('该工具已在目标位置');
+      return;
+    }
+    try {
+      await mcpApi.update(tool.id, { folder: moveTo.value });
+    } catch (error) {
+      message.error(`移动失败：${(error as Error).message}`);
+      return;
+    }
+    moveTool.value = null;
+    await load();
+    message.success('工具已移动');
+    return;
+  }
+  if (!moveTarget.value) return;
+  if (moveTo.value === parentPathOf(moveTarget.value)) {
+    moveTarget.value = null;
+    message.info('该文件夹已在目标位置');
+    return;
+  }
+  try {
+    await mcpFolderApi.move(moveTarget.value, moveTo.value);
+  } catch (error) {
+    message.error(`移动失败：${(error as Error).message}`);
+    return;
+  }
+  moveTarget.value = null;
+  await load();
+  message.success('文件夹已移动');
+};
+
+/** 移动弹窗的可选目录（排除被移动文件夹自身及其子目录） */
+const moveFolderOptions = computed(() => {
+  const kw = moveKeyword.value.trim().toLowerCase();
+  return folderPaths.value.filter(
+    (path) =>
+      (!moveTarget.value || (path !== moveTarget.value && !path.startsWith(`${moveTarget.value}/`))) &&
+      (!kw || path.toLowerCase().includes(kw)),
+  );
+});
 
 const removeFolder = (path: string) => {
   Modal.confirm({

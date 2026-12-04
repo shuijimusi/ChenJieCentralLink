@@ -82,7 +82,7 @@
             <div
               v-for="item in searchResults"
               :key="item.key"
-              :class="['lp-searchResult', item.type === 'app' ? 'is-plain' : '']"
+              class="lp-searchResult"
               @click="onSearchResultClick(item)"
             >
               <span class="lp-searchResultIcon">
@@ -103,14 +103,26 @@
                 </span>
                 <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
               </span>
-              <span v-if="item.type === 'folder'" class="lp-treeActions" @click.stop>
-                <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(item.key))">
+              <span class="lp-treeActions" @click.stop>
+                <span
+                  v-if="item.type === 'folder'"
+                  class="lp-treeAction"
+                  title="新建子文件夹"
+                  @click="createFolderInline(String(item.key))"
+                >
                   <PlusOutlined style="font-size: 11px" />
                 </span>
                 <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                   <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                   <template #overlay>
-                    <a-menu @click="(info: any) => onFolderMenu(info, String(item.key))">
+                    <a-menu
+                      @click="
+                        (info: any) =>
+                          item.type === 'app'
+                            ? onAppMenu(info, String(item.appId))
+                            : onFolderMenu(info, String(item.key))
+                      "
+                    >
                       <a-menu-item key="rename">
                         <template #icon><EditOutlined style="font-size: 16px" /></template>
                         重命名
@@ -134,7 +146,7 @@
             v-else
             block-node
             :tree-data="treeData"
-            :selected-keys="[selectedFolder]"
+            :selected-keys="treeSelectedKeys"
             v-model:expanded-keys="expandedKeys"
             @select="onTreeSelect"
           >
@@ -180,18 +192,26 @@
                   </template>
                 </span>
                 <template v-if="renamingPath !== String(node.key)">
-                  <span
-                    v-if="node.type !== 'root' && node.type !== 'app'"
-                    class="lp-treeActions"
-                    @click.stop
-                  >
-                    <span class="lp-treeAction" title="新建子文件夹" @click="createFolderInline(String(node.key))">
+                  <span v-if="node.type !== 'root'" class="lp-treeActions" @click.stop>
+                    <span
+                      v-if="node.type !== 'app'"
+                      class="lp-treeAction"
+                      title="新建子文件夹"
+                      @click="createFolderInline(String(node.key))"
+                    >
                       <PlusOutlined style="font-size: 11px" />
                     </span>
                     <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                       <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                       <template #overlay>
-                        <a-menu @click="(info: any) => onFolderMenu(info, String(node.key))">
+                        <a-menu
+                          @click="
+                            (info: any) =>
+                              node.type === 'app'
+                                ? onAppMenu(info, String(node.appId))
+                                : onFolderMenu(info, String(node.key))
+                          "
+                        >
                           <a-menu-item key="rename">
                             <template #icon><EditOutlined :style="{ fontSize: '16px' }" /></template>
                             重命名
@@ -514,11 +534,22 @@
     <a-modal
       class="lp-moveModal"
       :width="540"
-      :title="moveTarget ? `将文件夹【${leafName(moveTarget)}】移动到` : '移动到'"
-      :open="Boolean(moveTarget)"
+      :title="
+        moveApp
+          ? `将应用【${moveApp.name}】移动到`
+          : moveTarget
+            ? `将文件夹【${leafName(moveTarget)}】移动到`
+            : '移动到'
+      "
+      :open="Boolean(moveTarget || moveApp)"
       ok-text="确定"
       cancel-text="取消"
-      @cancel="moveTarget = null"
+      @cancel="
+        () => {
+          moveTarget = null;
+          moveApp = null;
+        }
+      "
       @ok="submitMove"
     >
       <a-input
@@ -734,6 +765,7 @@ const renameText = ref('');
 const renameDone = ref(false);
 const renameInput = ref<any>(null);
 const moveTarget = ref<string | null>(null);
+const moveApp = ref<AppItem | null>(null);
 const moveTo = ref('');
 const moveKeyword = ref('');
 
@@ -755,6 +787,8 @@ const tableSize = computed(() =>
   density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
 );
 const searchMode = computed(() => treeKeyword.value.trim().length > 0);
+/** 重命名时把选中态落到当前行，便于看清正在编辑哪一行 */
+const treeSelectedKeys = computed(() => (renamingPath.value ? [renamingPath.value] : [selectedFolder.value]));
 const sortedRows = computed(() => {
   const list = [...rows.value];
   if (sortMode.value === 'created') return list.sort((a, b) => byText(b.createdAt, a.createdAt));
@@ -911,6 +945,11 @@ const selectFolder = (path: string) => {
 
 /** 点击即建：在当前选中目录下新建文件夹，随后内联重命名（对齐企业数据页） */
 const createFolderInline = async (parentPath?: string) => {
+  // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
+  if (searchMode.value) {
+    treeKeyword.value = '';
+    treeSearch.value = '';
+  }
   const parent = parentPath ?? (selectedFolder.value === 'all' ? '' : selectedFolder.value);
   const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
   const path = parent ? `${parent}/新建文件夹_${suffix}` : `新建文件夹_${suffix}`;
@@ -927,13 +966,26 @@ const createFolderInline = async (parentPath?: string) => {
   startRename(path);
 };
 
-const startRename = (path: string) => {
+const beginRename = (key: string, text: string) => {
   renameDone.value = false;
-  renameText.value = leafName(path);
-  renamingPath.value = path;
+  renameText.value = text;
+  renamingPath.value = key;
   document.removeEventListener('mousedown', onRenameOutside, true);
   window.setTimeout(() => document.addEventListener('mousedown', onRenameOutside, true), 0);
   nextTick(() => focusRenameInput());
+};
+
+const startRename = (path: string) => beginRename(path, leafName(path));
+
+/** 应用行重命名：先退出搜索并选中该行，再进入编辑态 */
+const startAppRename = (app: AppItem) => {
+  if (searchMode.value) {
+    treeKeyword.value = '';
+    treeSearch.value = '';
+  }
+  // 选中并展开所在目录，确保应用行可见后再进入编辑态
+  selectFolder(app.folder || 'all');
+  beginRename(`app:${app.id}`, app.name);
 };
 
 /** 点击重命名输入框以外的任何地方：立即退出编辑态（不依赖组件 blur） */
@@ -983,6 +1035,20 @@ const commitRename = async (path: string, rawName: string) => {
   const name = rawName.trim();
   renamingPath.value = null;
   unbindRenameOutside();
+  // 应用行重命名
+  if (path.startsWith('app:')) {
+    const app = allApps.value.find((item) => item.id === path.slice(4));
+    if (!app || !name || name === app.name) return;
+    try {
+      await appApi.update(app.id, { name });
+    } catch (error) {
+      message.error(`重命名失败：${(error as Error).message}`);
+      return;
+    }
+    refresh();
+    message.success('应用已重命名');
+    return;
+  }
   if (!name || name === leafName(path)) return;
   try {
     await appFolderApi.rename(path, name);
@@ -1000,6 +1066,25 @@ const commitRename = async (path: string, rawName: string) => {
 };
 
 const submitMove = async () => {
+  // 应用移动到目标文件夹
+  if (moveApp.value) {
+    const app = moveApp.value;
+    if (moveTo.value === (app.folder || '')) {
+      moveApp.value = null;
+      message.info('该应用已在目标位置');
+      return;
+    }
+    try {
+      await appApi.update(app.id, { folder: moveTo.value });
+    } catch (error) {
+      message.error(`移动失败：${(error as Error).message}`);
+      return;
+    }
+    moveApp.value = null;
+    refresh();
+    message.success('应用已移动');
+    return;
+  }
   if (!moveTarget.value) return;
   if (moveTo.value === parentPathOf(moveTarget.value)) {
     moveTarget.value = null;
@@ -1019,13 +1104,48 @@ const submitMove = async () => {
 
 const onFolderMenu = (info: any, path: string) => {
   info?.domEvent?.stopPropagation?.();
-  if (info?.key === 'rename') startRename(path);
-  else if (info.key === 'move') {
+  if (info?.key === 'rename') {
+    // 搜索态下先退出搜索、选中该行，再进入编辑态
+    if (searchMode.value) {
+      treeKeyword.value = '';
+      treeSearch.value = '';
+    }
+    selectFolder(path);
+    nextTick(() => startRename(path));
+  } else if (info.key === 'move') {
+    moveApp.value = null;
     moveTarget.value = path;
     moveTo.value = '';
     moveKeyword.value = '';
   } else if (info.key === 'delete') {
     removeFolder(path);
+  }
+};
+
+/** 应用行三点菜单：重命名 / 移动到 / 删除 */
+const onAppMenu = (info: any, appId: string) => {
+  info?.domEvent?.stopPropagation?.();
+  const app = allApps.value.find((item) => item.id === appId);
+  if (!app) return;
+  if (info.key === 'rename') {
+    startAppRename(app);
+  } else if (info.key === 'move') {
+    moveTarget.value = null;
+    moveApp.value = app;
+    moveTo.value = app.folder || '';
+    moveKeyword.value = '';
+  } else if (info.key === 'delete') {
+    Modal.confirm({
+      title: '删除应用',
+      content: `确定删除应用「${app.name}」吗？`,
+      okText: '删除',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        const ok = await remove(app);
+        if (ok && detailApp.value?.id === app.id) closeDetail();
+      },
+    });
   }
 };
 

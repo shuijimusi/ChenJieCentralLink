@@ -815,6 +815,9 @@ const selectedDatabase = ref('');
 const selectedPath = ref('');
 const expandedKeys = ref<(string | number)[]>(['all']);
 const renamingKey = ref<string | null>(null);
+const renameConnectionId = ref('');
+const renameDatabase = ref('');
+const renamePath = ref('');
 const renameValue = ref('');
 const renameDone = ref(false);
 const renameInputRef = ref<any>(null);
@@ -1372,6 +1375,9 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
 
 const startRename = (connectionId: string, database: string, path: string) => {
   renamingKey.value = folderKey(connectionId, path);
+  renameConnectionId.value = connectionId;
+  renameDatabase.value = database;
+  renamePath.value = path;
   renameValue.value = leafName(path);
   renameDone.value = false;
   document.removeEventListener('mousedown', onRenameOutside, true);
@@ -1383,7 +1389,8 @@ const startRename = (connectionId: string, database: string, path: string) => {
 const onRenameOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.('input.lp-renameInput')) return;
-  cancelRename();
+  // 失焦即触发重命名提交，与输入框 blur 行为一致
+  if (renamingKey.value) void commitRename(renameConnectionId.value, renameDatabase.value, renamePath.value);
 };
 
 const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
@@ -1450,6 +1457,14 @@ const createFolder = async (parentPath: string) => {
 
 /** 树行上的加号：连接节点下建一级文件夹，文件夹节点下建子文件夹 */
 const createSubFolder = (node: any) => {
+  // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
+  if (searchMode.value) folderKeyword.value = '';
+  const connectionId = String(node?.connectionId ?? '');
+  const database = String(node?.database ?? '');
+  if (connectionId) {
+    selectedConnectionId.value = connectionId;
+    selectedDatabase.value = database;
+  }
   createFolder(node?.type === 'conn' ? '' : String(node?.path ?? ''));
 };
 
@@ -1522,7 +1537,12 @@ const onTreeMenu = (info: any, node: any) => {
   const database = String(node.database ?? '');
   const path = String(node.path ?? '');
   if (info.key === 'rename') {
-    startRename(connectionId, database, path);
+    // 搜索态下先退出搜索、选中该行，再进入编辑态
+    if (searchMode.value) folderKeyword.value = '';
+    selectedConnectionId.value = connectionId;
+    selectedDatabase.value = database;
+    selectedPath.value = path;
+    nextTick(() => startRename(connectionId, database, path));
   } else if (info.key === 'delete') {
     removeFolder(connectionId, database, path);
   }

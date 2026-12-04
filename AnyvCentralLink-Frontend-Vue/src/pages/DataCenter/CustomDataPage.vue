@@ -760,6 +760,8 @@ const onExpand = (keys: (string | number)[]) => {
 
 /** 根节点下新建时不传父目录 */
 const createSubFolder = (node: any) => {
+  // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
+  if (searchMode.value) treeKeyword.value = '';
   void createFolder(node?.type === 'root' ? undefined : String(node?.key ?? ''));
 };
 
@@ -776,7 +778,8 @@ const startRename = (path: string) => {
 const onRenameOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.('input.lp-renameInput')) return;
-  cancelRename();
+  // 失焦即触发重命名提交，与输入框 blur 行为一致
+  if (renamingPath.value) void commitRename(renamingPath.value);
 };
 
 const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
@@ -1084,8 +1087,12 @@ const onTreeMenu = (info: any, node: any) => {
   const table = node.type === 'table' ? tables.value.find((t) => t.id === node.tableId) : undefined;
   if (info.key === 'edit' && table) openEditor(table.id);
   else if (info.key === 'delete' && table) deleteTable(table);
-  else if (info.key === 'rename') startRename(key);
-  else if (info.key === 'delete') removeFolder(key);
+  else if (info.key === 'rename') {
+    // 搜索态下先退出搜索、选中该行，再进入编辑态
+    if (searchMode.value) treeKeyword.value = '';
+    selectFolder(key);
+    nextTick(() => startRename(key));
+  } else if (info.key === 'delete') removeFolder(key);
 };
 
 /* ------------------------------ 数据表详情 ------------------------------ */

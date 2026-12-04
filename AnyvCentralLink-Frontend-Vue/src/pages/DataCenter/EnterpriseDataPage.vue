@@ -589,10 +589,6 @@
                     <MoreOutlined style="font-size: 16px" />
                     <template #overlay>
                       <a-menu @click="(info) => onReportFolderMenu(info, path)">
-                        <a-menu-item key="open">
-                          <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
-                          打开
-                        </a-menu-item>
                         <a-menu-item key="rename">
                           <template #icon><EditOutlined style="font-size: 16px" /></template>
                           重命名
@@ -629,7 +625,6 @@
                     <MoreOutlined style="font-size: 16px" />
                     <template #overlay>
                       <a-menu @click="(info) => onReportTableMenu(info, record)">
-                        <a-menu-item key="edit">编辑</a-menu-item>
                         <a-menu-item key="delete" danger>删除</a-menu-item>
                       </a-menu>
                     </template>
@@ -1236,6 +1231,8 @@ const onExpand = (keys: (string | number)[]) => {
 
 /** 根节点下新建时不传父目录 */
 const createSubFolder = (node: any) => {
+  // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
+  if (searchMode.value) treeKeyword.value = '';
   void createFolder(node?.type === 'root' ? undefined : String(node?.key ?? ''));
 };
 
@@ -1508,8 +1505,12 @@ const onSearchMenu = (info: any, item: any) => {
     return;
   }
   const path = String(item.path ?? '');
-  if (info.key === 'rename') startRename(path);
-  else if (info.key === 'move') {
+  if (info.key === 'rename') {
+    // 先退出搜索、选中该行，再进入编辑态
+    treeKeyword.value = '';
+    selectFolder(path);
+    nextTick(() => startRename(path));
+  } else if (info.key === 'move') {
     moveTarget.value = path;
     moveTo.value = '';
     moveKeyword.value = '';
