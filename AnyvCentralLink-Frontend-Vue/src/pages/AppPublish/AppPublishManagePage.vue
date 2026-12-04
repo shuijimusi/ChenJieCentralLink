@@ -22,9 +22,9 @@
             <template #icon><FolderTreeIcon /></template>
             新建文件夹
           </a-button>
-          <a-button type="primary" class="lp-btnDataset" @click="openCreate">
+          <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
             <template #icon><PlusOutlined /></template>
-            新建应用
+            新增
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -193,7 +193,7 @@
                   </template>
                 </span>
                 <template v-if="renamingPath !== String(node.key)">
-                  <span v-if="node.type !== 'root'" class="lp-treeActions" @click.stop>
+                  <span class="lp-treeActions" @click.stop>
                     <a-dropdown v-if="node.type !== 'app'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
                       <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
                       <template #overlay>
@@ -203,7 +203,12 @@
                         </a-menu>
                       </template>
                     </a-dropdown>
-                    <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
+                    <a-dropdown
+                      v-if="node.type !== 'root'"
+                      trigger="click"
+                      placement="bottomRight"
+                      :overlay-style="{ zIndex: 2100 }"
+                    >
                       <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                       <template #overlay>
                         <a-menu
@@ -239,6 +244,45 @@
 
       <div class="lp-resourceRight">
         <template v-if="detailApp">
+          <!-- spec151：应用预览整页嵌入右侧窗口（替代右页面，不是弹窗） -->
+          <div
+            v-if="previewMode"
+            ref="previewSectionRef"
+            class="lp-previewPage"
+            :class="{ 'is-fullscreen': previewFullscreen }"
+          >
+            <div class="lp-previewToolbar">
+              <a-button type="text" @click="exitAppPreview">
+                <template #icon><ArrowLeftOutlined /></template>
+                返回
+              </a-button>
+              <span class="lp-previewTitle">{{ detailApp.name }}</span>
+              <div style="flex: 1" />
+              <a-button size="small" :loading="previewing" @click="refreshDetailPreview">刷新</a-button>
+              <a-button size="small" @click="togglePreviewFullscreen">
+                <template #icon>
+                  <FullscreenExitOutlined v-if="previewFullscreen" />
+                  <FullscreenOutlined v-else />
+                </template>
+                {{ previewFullscreen ? '退出全屏' : '全屏' }}
+              </a-button>
+            </div>
+            <div ref="previewBoxRef" class="lp-appPreviewBox">
+              <div class="lp-appPreviewStage" :style="{ transform: `scale(${previewScale})` }">
+                <iframe
+                  v-if="previewHtml"
+                  title="应用预览"
+                  :srcdoc="previewHtml"
+                  sandbox="allow-scripts allow-same-origin allow-forms"
+                  class="lp-appPreviewFrame"
+                />
+                <div v-else class="lp-appPreviewEmpty">
+                  <a-empty :description="previewing ? '正在渲染…' : '暂无页面内容'" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <template v-else>
           <div class="lp-crumb">
             <span class="lp-link" @click="closeDetail">全部应用</span>
             <template v-if="detailApp.folder">
@@ -254,55 +298,112 @@
                 <AppstoreOutlined :style="{ color: '#247fff', fontSize: '16px' }" />
                 {{ detailApp.name }}
               </span>
-              <span class="lp-resMeta">
-                <span>{{ detailApp.code || '未设置编码' }}</span>
-                <span>
-                  {{ detailApp.routeName ? `/publish/${detailApp.routeName}/${detailApp.id}` : '未设置发布路由' }}
-                </span>
-                <span>{{ detailApp.databaseName || '未绑定数据库' }}</span>
-                <span>负责人 {{ detailApp.owner || '-' }}</span>
-                <span>{{ STATUS_META[detailApp.status]?.text || detailApp.status }}</span>
-              </span>
+              <a-button size="small" class="lp-previewEntry" @click="enterAppPreview">
+                <template #icon><EyeOutlined /></template>
+                应用预览
+              </a-button>
             </div>
             <div class="lp-rightHeaderRight">
-              <a-button @click="closeDetail">返回列表</a-button>
-              <a-button v-if="detailApp.status === 'published'" @click="showApiKey(detailApp)">查看ApiKey</a-button>
-              <a-button type="primary" @click="editFromDetail">编辑</a-button>
               <a-button v-if="detailApp.status === 'published'" @click="unpublishFromDetail">取消发布</a-button>
               <a-button v-else type="primary" @click="publishFromDetail">发布</a-button>
+              <a-button
+                :type="detailApp.status === 'published' ? 'default' : 'primary'"
+                :class="['lp-editBtn', detailApp.status === 'published' ? 'is-locked' : '']"
+                @click="editFromDetail"
+              >
+                编辑
+              </a-button>
               <a-button danger @click="removeFromDetail">删除</a-button>
             </div>
           </div>
-          <div style="padding-top: 12px; overflow: auto">
-            <a-descriptions bordered :column="2" size="middle">
-              <a-descriptions-item label="应用名称">{{ detailApp.name }}</a-descriptions-item>
-              <a-descriptions-item label="应用编码">{{ detailApp.code || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="发布路由">{{ detailApp.routeName || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="绑定数据库">{{ detailApp.databaseName || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="所属目录">{{ detailApp.folder || '全部应用' }}</a-descriptions-item>
-              <a-descriptions-item label="负责人">{{ detailApp.owner || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="状态">
-                <a-tag :color="STATUS_META[detailApp.status]?.color">
-                  {{ STATUS_META[detailApp.status]?.text || detailApp.status }}
-                </a-tag>
-              </a-descriptions-item>
-              <a-descriptions-item label="返回行数">{{ detailApp.previewRows }}</a-descriptions-item>
-              <a-descriptions-item label="创建时间">{{ detailApp.createdAt || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="发布时间">{{ detailApp.publishedAt || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="ApiKey更新时间">{{ detailApp.apiKeyUpdatedAt || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="更新时间">{{ detailApp.updatedAt || '-' }}</a-descriptions-item>
-              <a-descriptions-item label="对外地址" :span="2">
-                <span v-if="detailPublishUrl" class="lp-link" @click="copyText(detailPublishUrl)">
-                  {{ detailPublishUrl }}
+          <div class="lp-detailBody">
+            <div class="lp-detailGrid">
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">应用名称</span>
+                <span class="lp-detailValue">{{ detailApp.name }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">应用编码</span>
+                <span class="lp-detailValue">{{ detailApp.code || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">发布路由</span>
+                <span class="lp-detailValue">{{ detailApp.id }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">绑定数据库</span>
+                <span class="lp-detailValue">{{ detailApp.databaseName || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">所属目录</span>
+                <span class="lp-detailValue">{{ detailApp.folder || '全部应用' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">负责人</span>
+                <span class="lp-detailValue">{{ detailApp.owner || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">状态</span>
+                <span class="lp-detailValue">
+                  <a-tag :color="STATUS_META[detailApp.status]?.color">
+                    {{ STATUS_META[detailApp.status]?.text || detailApp.status }}
+                  </a-tag>
                 </span>
-                <span v-else style="color: rgba(26, 26, 26, 0.3)">未发布</span>
-              </a-descriptions-item>
-              <a-descriptions-item label="描述" :span="2">{{ detailApp.description || '-' }}</a-descriptions-item>
-            </a-descriptions>
-            <div style="margin-top: 12px">
-              <a-button :loading="previewing" @click="openDetailPreview">查看页面内容</a-button>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">修改人</span>
+                <span class="lp-detailValue">{{ detailApp.owner || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">创建时间</span>
+                <span class="lp-detailValue">{{ detailApp.createdAt || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">更新时间</span>
+                <span class="lp-detailValue">{{ detailApp.updatedAt || '-' }}</span>
+              </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">发布时间</span>
+                <span class="lp-detailValue">{{ detailApp.publishedAt || '-' }}</span>
+              </div>
+              <div class="lp-detailCell is-full">
+                <span class="lp-detailLabel">对外地址</span>
+                <span class="lp-detailValue">
+                  <span v-if="detailPublishUrl" class="lp-publishUrlText">{{ detailPublishUrl }}</span>
+                  <span v-else class="lp-publishUrlEmpty">未发布</span>
+                </span>
+              </div>
+              <div class="lp-detailCell is-full">
+                <span class="lp-detailLabel">描述</span>
+                <span class="lp-detailValue">{{ detailApp.description || '-' }}</span>
+              </div>
+            </div>
+            <!-- spec151：原「详情」弹窗内容改为同页展示 -->
+            <div class="lp-publishPanel">
+              <div class="lp-publishPanelField">
+                <span class="lp-detailLabel">外部链接</span>
+                <div class="lp-detailValue lp-publishPanelValue">
+                  <a-input readonly :value="detailPublishPrefix || '未发布'" />
+                  <a
+                    v-if="detailPublishUrl"
+                    class="lp-link lp-publishPanelLink"
+                    @click="openPublishInNewTab"
+                    >内容预览</a
+                  >
+                </div>
+              </div>
+              <a-table
+                class="lp-table lp-publishParamTable"
+                size="middle"
+                bordered
+                row-key="key"
+                :pagination="false"
+                :columns="publishParamColumns"
+                :data-source="publishParamRows"
+              />
             </div>
           </div>
+          </template>
         </template>
         <template v-else>
         <div class="lp-crumb">
@@ -330,9 +431,9 @@
               <template #icon><FolderTreeIcon /></template>
               新建文件夹
             </a-button>
-            <a-button type="primary" @click="openCreate">
+            <a-button type="primary" class="lp-btnAdd" @click="openCreate">
               <template #icon><PlusOutlined /></template>
-              新建应用
+              新增
             </a-button>
           </div>
         </div>
@@ -581,23 +682,6 @@
       </div>
     </a-modal>
 
-    <a-modal
-      :open="detailPreviewOpen"
-      title="页面内容预览"
-      :width="1000"
-      :footer="null"
-      @cancel="detailPreviewOpen = false"
-    >
-      <iframe
-        v-if="previewHtml"
-        title="应用页面内容"
-        :srcdoc="previewHtml"
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        style="width: 100%; height: 70vh; border: 0"
-      />
-      <a-empty v-else :description="previewing ? '正在渲染…' : '暂无页面内容'" />
-    </a-modal>
-
     <TechDocDrawer :open="docOpen" doc-id="app-html" @close="docOpen = false" />
   </PageShell>
 </template>
@@ -619,6 +703,8 @@ import {
   FilterOutlined,
   FolderFilled,
   FolderOpenOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
   HomeFilled,
   LockOutlined,
   MoreOutlined,
@@ -774,7 +860,14 @@ const moveKeyword = ref('');
 
 const editing = ref<AppItem | null>(null);
 const detailApp = ref<AppItem | null>(null);
-const detailPreviewOpen = ref(false);
+/** spec151：预览整页替代右侧窗口 */
+const previewMode = ref(false);
+const previewFullscreen = ref(false);
+const previewScale = ref(1);
+const previewBoxRef = ref<HTMLElement | null>(null);
+const previewSectionRef = ref<HTMLElement | null>(null);
+const PREVIEW_WIDTH = 1440;
+const PREVIEW_HEIGHT = 900;
 const isNew = ref(false);
 const saving = ref(false);
 const previewHtml = ref('');
@@ -803,11 +896,135 @@ const sortedRows = computed(() => {
 });
 const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
 const permTableOptions = computed(() => permTables.value.map((item) => ({ label: item, value: item })));
+/** spec151：外部链接只到 /app-publish/app+应用ID；对外地址为完整 URL（含 ApiKey 占位） */
+const detailPublishPrefix = computed(() => {
+  const app = detailApp.value;
+  if (!app) return '';
+  return (
+    app.publishUrl?.split('?')[0] ||
+    `${window.location.origin}/app-publish/${app.id}`
+  );
+});
 const detailPublishUrl = computed(() => {
   const app = detailApp.value;
-  if (!app || app.status !== 'published' || !app.routeName) return '';
-  return app.publishUrl || `/publish/${app.routeName}/${app.id}`;
+  if (!app || app.status !== 'published') return '';
+  return (
+    app.publishUrl ||
+    `${detailPublishPrefix.value}?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}&ApiKey={ApiKey}`
+  );
 });
+
+/** spec147：发布详情弹窗——外部链接 + 接收参数表（写死，仅接收参数与 ApiKey 可复制） */
+const publishParamRows = computed(() => [
+  { key: 'UserName', mode: '动态值', value: '系统用户名', copyValue: false },
+  { key: 'Name', mode: '动态值', value: '系统姓名', copyValue: false },
+  { key: 'Department', mode: '动态值', value: '系统部门', copyValue: false },
+  { key: 'Role', mode: '动态值', value: '系统角色', copyValue: false },
+  { key: 'ApiKey', mode: '固定值', value: detailApp.value?.apiKey || '发布后生成', copyValue: true },
+]);
+
+const publishParamColumns = [
+  {
+    title: '接收参数',
+    dataIndex: 'key',
+    width: 150,
+    customRender: ({ text }: any) =>
+      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+        h('span', String(text)),
+        h(CopyOutlined, {
+          style: 'color: #0070f3; cursor: pointer',
+          onClick: () => copyParamText(String(text)),
+        }),
+      ]),
+  },
+  { title: '传参方式', dataIndex: 'mode', width: 110 },
+  {
+    title: '传递值',
+    dataIndex: 'value',
+    customRender: ({ text, record }: any) =>
+      record.copyValue
+        ? h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+            h('span', String(text)),
+            h(CopyOutlined, {
+              style: 'color: #0070f3; cursor: pointer',
+              onClick: () => copyParamText(String(text)),
+            }),
+          ])
+        : h('span', String(text)),
+  },
+];
+
+/** 预览按 1440×900 设计稿等比缩放，保证整页刚好落在右侧面板里 */
+const computePreviewScale = () => {
+  const box = previewBoxRef.value;
+  if (!box) return;
+  const width = box.clientWidth;
+  const height = box.clientHeight;
+  if (!width || !height) return;
+  previewScale.value = Math.min(width / PREVIEW_WIDTH, height / PREVIEW_HEIGHT);
+};
+
+let previewObserver: ResizeObserver | null = null;
+const bindPreviewObserver = () => {
+  previewObserver?.disconnect();
+  nextTick(() => {
+    if (!previewBoxRef.value) return;
+    computePreviewScale();
+    previewObserver = new ResizeObserver(() => computePreviewScale());
+    previewObserver.observe(previewBoxRef.value);
+  });
+};
+
+const refreshDetailPreview = () => {
+  if (detailApp.value) refreshPreview(detailApp.value);
+};
+
+/** spec151：进入/退出整页预览（预览替代右侧详情，可全屏操作） */
+const enterAppPreview = () => {
+  if (!detailApp.value) return;
+  previewMode.value = true;
+  if (!previewHtml.value) refreshDetailPreview();
+  bindPreviewObserver();
+};
+
+const exitAppPreview = () => {
+  previewMode.value = false;
+  previewFullscreen.value = false;
+  previewObserver?.disconnect();
+};
+
+/** 全屏用固定定位浮层实现：浏览器内核/内嵌 webview 里 requestFullscreen 可能被拦截，浮层更稳 */
+const togglePreviewFullscreen = () => {
+  if (!previewSectionRef.value) return;
+  previewFullscreen.value = !previewFullscreen.value;
+  window.setTimeout(computePreviewScale, 80);
+};
+
+const onPreviewFullscreenKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && previewFullscreen.value) {
+    previewFullscreen.value = false;
+    window.setTimeout(computePreviewScale, 80);
+  }
+};
+
+/** 内容预览：用当前 ApiKey 打开真实发布页（模板里的 {ApiKey} 不能直接访问） */
+const openPublishInNewTab = () => {
+  const app = detailApp.value;
+  const prefix = detailPublishPrefix.value;
+  if (!app || !prefix || app.status !== 'published') return;
+  const apiKey = app.apiKey ? `&ApiKey=${encodeURIComponent(app.apiKey)}` : '';
+  window.open(`${prefix}?UserName=&Name=&Department=&Role=${apiKey}`, '_blank', 'noopener');
+};
+
+const copyParamText = async (text?: string) => {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success('已复制');
+  } catch {
+    message.info(text);
+  }
+};
 
 const refresh = () => (reloadKey.value += 1);
 
@@ -845,6 +1062,7 @@ const loadFolderData = async () => {
 onMounted(() => {
   load();
   loadFolderData();
+  document.addEventListener('keydown', onPreviewFullscreenKeydown);
   appApi
     .databases()
     .then((list) => (databases.value = list))
@@ -946,6 +1164,20 @@ const selectFolder = (path: string) => {
     expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...ancestors, path]));
   } else {
     expandedKeys.value = ['all'];
+  }
+};
+
+/** 与企业数据一致：再次点击已选中的文件夹时收缩。 */
+const toggleFolder = (path: string) => {
+  if (path === 'all') {
+    selectFolder(path);
+    return;
+  }
+  const wasSelected = selectedFolder.value === path;
+  const isExpanded = expandedKeys.value.includes(path);
+  selectFolder(path);
+  if (wasSelected && isExpanded) {
+    expandedKeys.value = expandedKeys.value.filter((key) => String(key) !== path);
   }
 };
 
@@ -1112,15 +1344,16 @@ const submitMove = async () => {
 const onPlusMenu = (info: any, node: any) => {
   info?.domEvent?.stopPropagation?.();
   const key = String(node?.key ?? '');
+  const parentPath = key === 'all' ? '' : key;
   if (info.key === 'folder') {
-    createFolderInline(key);
+    createFolderInline(parentPath);
     return;
   }
   if (searchMode.value) {
     treeKeyword.value = '';
     treeSearch.value = '';
   }
-  selectFolder(key);
+  selectFolder(key || 'all');
   nextTick(() => openCreate());
 };
 
@@ -1233,6 +1466,8 @@ const openDetail = async (record: AppItem) => {
   editing.value = null;
   isNew.value = false;
   previewHtml.value = '';
+  previewMode.value = false;
+  previewFullscreen.value = false;
   detailApp.value = record;
   selectedAppKey.value = `app:${record.id}`;
   try {
@@ -1240,20 +1475,29 @@ const openDetail = async (record: AppItem) => {
   } catch (error) {
     message.error(`加载应用详情失败：${(error as Error).message}`);
   }
+  refreshPreview(detailApp.value || record);
+  bindPreviewObserver();
 };
 
 const closeDetail = () => {
   detailApp.value = null;
   selectedAppKey.value = null;
-  detailPreviewOpen.value = false;
+  previewMode.value = false;
+  previewFullscreen.value = false;
   previewHtml.value = '';
+  previewObserver?.disconnect();
 };
 
+/** spec147：已发布应用不可编辑，点击只提示，不离开详情页 */
 const editFromDetail = () => {
   const app = detailApp.value;
   if (!app) return;
+  if (app.status === 'published') {
+    message.warning('请取消发布后再进行编辑');
+    return;
+  }
   detailApp.value = null;
-  openEditorSafely(app);
+  openEditor(app);
 };
 
 const reloadDetail = async () => {
@@ -1280,13 +1524,6 @@ const unpublishFromDetail = async () => {
 const removeFromDetail = async () => {
   if (!detailApp.value) return;
   if (await remove(detailApp.value)) detailApp.value = null;
-};
-
-/** 详情里不直接渲染页面 HTML，改为弹窗预览，避免样式污染 */
-const openDetailPreview = () => {
-  if (!detailApp.value) return;
-  detailPreviewOpen.value = true;
-  refreshPreview(detailApp.value);
 };
 
 const patch = (value: Partial<AppItem>) => {
@@ -1456,14 +1693,6 @@ const showApiKey = (app: AppItem) => {
   });
 };
 
-const openEditorSafely = (record: AppItem) => {
-  if (record.status === 'published') {
-    message.warning('应用已发布，请先下线后再修改代码');
-    return;
-  }
-  openEditor(record);
-};
-
 const unpublish = async (record: AppItem) => {
   try {
     const result = await appApi.unpublish(record.id);
@@ -1606,7 +1835,7 @@ const columns = [
             h(Tooltip, { title: text }, { default: () => h('span', {
               style:
                 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 340px; color: rgba(0,112,243,.9)',
-            }, `/publish/${record.routeName}/${record.id}`) }),
+            }, `/app-publish/${record.id}`) }),
             h(CopyOutlined, { style: 'color: #0070f3; cursor: pointer', onClick: () => copyText(text) }),
           ])
         : h('span', { style: 'color: rgba(26,26,26,.3)' }, '-'),
@@ -1619,9 +1848,17 @@ const columns = [
     fixed: 'right',
     customRender: ({ record }: any) =>
       h('span', [
-        record.status === 'published'
-          ? h('span', { class: 'lp-link', onClick: () => showApiKey(record) }, '查看ApiKey')
-          : h('span', { class: 'lp-link', onClick: () => openEditor(record) }, '编辑'),
+        h(
+          'span',
+          {
+            class: 'lp-link',
+            onClick: () =>
+              record.status === 'published'
+                ? message.warning('请取消发布后再进行编辑')
+                : openEditor(record),
+          },
+          '编辑',
+        ),
         h('span', { class: 'lp-opDivider' }),
         record.status === 'published'
           ? h('span', { class: 'lp-link', onClick: () => unpublish(record) }, '取消发布')
@@ -1705,7 +1942,11 @@ watch(treeData, () => {
   });
 });
 
-onUnmounted(() => unbindRenameOutside());
+onUnmounted(() => {
+  unbindRenameOutside();
+  document.removeEventListener('keydown', onPreviewFullscreenKeydown);
+  previewObserver?.disconnect();
+});
 
 const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const node = info?.node?.dataRef ?? info?.node ?? {};
@@ -1716,7 +1957,7 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
     return;
   }
   const key = String(node.key ?? '');
-  if (key) selectFolder(key);
+  if (key) toggleFolder(key);
 };
 
 /** 点击扁平搜索结果 —— 应用打开详情，文件夹清空搜索后进入 */
@@ -1744,3 +1985,183 @@ const moveFolderOptions = computed(() => {
     .sort((a, b) => a.localeCompare(b));
 });
 </script>
+
+<style scoped>
+/* spec147：详情面板按钮联动——已发布时编辑置灰但可点击提示 */
+.lp-editBtn.is-locked,
+.lp-editBtn.is-locked:hover,
+.lp-editBtn.is-locked:focus {
+  background: #f5f5f5;
+  border-color: #e5e6eb;
+  color: rgba(26, 26, 26, 0.25);
+  cursor: not-allowed;
+}
+
+.lp-detailBody {
+  flex-shrink: 1;
+  min-height: 120px;
+  padding: 12px 24px 0;
+  overflow-y: auto;
+}
+
+/* spec147：自适应网格，窄面板单列、宽面板多列，避免长值把表格撑出横向滚动 */
+.lp-detailGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.lp-detailCell {
+  display: flex;
+  min-width: 0;
+  border-right: 1px solid #f0f0f0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.lp-detailCell.is-full {
+  grid-column: 1 / -1;
+}
+
+.lp-detailLabel {
+  flex: none;
+  width: 92px;
+  padding: 9px 12px;
+  background: #fafafa;
+  color: rgba(26, 26, 26, 0.6);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lp-detailValue {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.88);
+  word-break: break-all;
+}
+
+.lp-publishUrlText {
+  color: rgba(0, 112, 243, 0.9);
+  word-break: break-all;
+}
+
+.lp-publishUrlEmpty {
+  color: rgba(26, 26, 26, 0.3);
+}
+
+.lp-previewEntry {
+  flex-shrink: 0;
+}
+
+/* spec151：应用预览整页嵌入右侧窗口 */
+.lp-previewPage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px 16px;
+}
+
+.lp-previewToolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.lp-previewTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(26, 26, 26, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-appPreviewBox {
+  position: relative;
+  flex: 1;
+  min-height: 240px;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+/* 全屏浮层：不走浏览器 Fullscreen API，避免被内嵌 webview 拦截 */
+.lp-previewPage.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2200;
+  min-height: 0;
+  padding: 12px 24px 20px;
+  background: #fff;
+}
+
+.lp-previewPage.is-fullscreen .lp-appPreviewBox {
+  min-height: 0;
+}
+
+.lp-appPreviewStage {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 1440px;
+  height: 900px;
+  margin-left: -720px;
+  transform-origin: top center;
+  background: #fff;
+}
+
+.lp-appPreviewFrame {
+  display: block;
+  width: 1440px;
+  height: 900px;
+  border: 0;
+  background: #fff;
+}
+
+.lp-appPreviewEmpty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* spec151：对外地址下方同页展示的外部链接 + 接收参数表 */
+.lp-publishPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e5e6eb;
+}
+
+.lp-publishPanelField {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.lp-publishPanelValue {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.lp-publishPanelLink {
+  flex-shrink: 0;
+}
+</style>

@@ -60,11 +60,25 @@ public class AppRuntimeService {
         }
     }
 
+    /**
+     * 对外地址统一规范：/app-publish/{应用ID}?UserName&Name&Department&Role。
+     * spec147：发布路由直接用应用ID（app + 时间戳），不再拼 routeName。
+     */
     public String buildPublishUrl(AppEntity app) {
-        String route = app.getRouteName() == null || app.getRouteName().isBlank() ? "app" : app.getRouteName();
         String base = publishBaseUrl == null ? "" : publishBaseUrl.replaceAll("/+$", "");
-        return base + "/publish/" + route + "/" + app.getId()
-                + "?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}";
+        return base + "/app-publish/" + app.getId()
+                + "?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}&ApiKey={ApiKey}";
+    }
+
+    /** spec147：/app-publish/{appKey} 入口，appKey 兼容应用ID与旧发布路由。 */
+    public AppEntity requirePublishedByKey(String appKey) {
+        AppEntity app = appRepository.findById(appKey)
+                .or(() -> appRepository.findByRouteName(appKey))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "应用不存在: " + appKey));
+        if (!"published".equalsIgnoreCase(app.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "应用未发布，无法访问");
+        }
+        return app;
     }
 
     public List<String> availableDatabases() {

@@ -27,7 +27,10 @@ public class RuntimeIdentityFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         String path = request.getRequestURI();
-        boolean runtime = path.startsWith("/publish/") || path.equals("/mcp") || path.startsWith("/mcp/");
+        boolean runtime = path.startsWith("/publish/")
+                || path.startsWith("/app-publish/")
+                || path.equals("/mcp")
+                || path.startsWith("/mcp/");
         if (runtime && SecurityContextHolder.getContext().getAuthentication() == null) {
             String userName = firstNonBlank(request.getParameter("UserName"), request.getParameter("username"));
             if (StringUtils.hasText(userName)) {

@@ -23,6 +23,7 @@ public class SpaForwardFilter extends OncePerRequestFilter {
         boolean backendPath = path.equals("/api")
                 || path.startsWith("/api/")
                 || path.startsWith("/publish/")
+                || path.startsWith("/app-publish/")
                 || path.equals("/download")
                 || path.startsWith("/download/")
                 || path.equals("/mcp")

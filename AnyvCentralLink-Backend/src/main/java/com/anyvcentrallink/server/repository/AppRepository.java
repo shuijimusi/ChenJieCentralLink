@@ -10,5 +10,7 @@ public interface AppRepository extends JpaRepository<AppEntity, String>, JpaSpec
 
     Optional<AppEntity> findByRouteNameAndId(String routeName, String id);
 
+    Optional<AppEntity> findByRouteName(String routeName);
+
     boolean existsByRouteName(String routeName);
 }

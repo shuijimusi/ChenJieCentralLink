@@ -52,7 +52,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/runtime-token").permitAll()
                         .requestMatchers("/api/system/init-status", "/api/system/init", "/api/system/activate").permitAll()
                         // 对外运行时：凭 ApiKey 校验（在控制器内做），与平台登录态是两条并行线路
-                        .requestMatchers("/mcp", "/mcp/**", "/publish/**", "/download", "/download/**").permitAll()
+                        .requestMatchers("/mcp", "/mcp/**", "/publish/**", "/app-publish/**", "/download", "/download/**")
+                        .permitAll()
                         .requestMatchers("/api/**").authenticated()
                         // spec110：遗留若依 / C# 路径此前落在 anyRequest().permitAll() 里，
                         // 任何人无需凭据就能读用户、角色、在线会话与数据库连接配置，这里收口为必须登录。

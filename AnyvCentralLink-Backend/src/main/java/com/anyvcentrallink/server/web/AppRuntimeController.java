@@ -47,6 +47,33 @@ public class AppRuntimeController {
         if (!apiKeyService.matches(app.getApiKey(), apiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "ApiKey 不正确或已失效，请使用最近一次发布返回的 ApiKey");
         }
+        return renderApp(app, userName, name, department, role);
+    }
+
+    /**
+     * spec147 对外地址规范：/app-publish/{appKey}?UserName=&Name=&Department=&Role=
+     * appKey 即应用ID（兼容旧发布路由）；四个身份参数必须全部出现，值可以为空。
+     * 该地址不再强制 ApiKey，便于浏览器/内网穿透直接打开；显式携带 ApiKey 时仍会校验。
+     */
+    @GetMapping("/app-publish/{appKey}")
+    public ResponseEntity<String> renderByAppKey(@PathVariable String appKey,
+                                                 @RequestHeader(name = "ApiKey", required = false) String apiKeyHeader,
+                                                 @RequestParam(name = "ApiKey", required = false) String apiKeyParam,
+                                                 @RequestParam(name = "UserName", required = false) String userName,
+                                                 @RequestParam(name = "Name", required = false) String name,
+                                                 @RequestParam(name = "Department", required = false) String department,
+                                                 @RequestParam(name = "Role", required = false) String role) {
+        runtimeService.validateParams(userName, name, department, role);
+        AppEntity app = runtimeService.requirePublishedByKey(appKey);
+        String apiKey = StringUtils.hasText(apiKeyHeader) ? apiKeyHeader : apiKeyParam;
+        if (StringUtils.hasText(apiKey) && !apiKeyService.matches(app.getApiKey(), apiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "ApiKey 不正确或已失效，请使用最近一次发布返回的 ApiKey");
+        }
+        return renderApp(app, userName, name, department, role);
+    }
+
+    private ResponseEntity<String> renderApp(AppEntity app, String userName, String name,
+                                             String department, String role) {
         userProvisionService.touch(userName, name, department, role);
         String html = runtimeService.renderHtml(app, userName, name, department, role);
         return ResponseEntity.status(HttpStatus.OK)
