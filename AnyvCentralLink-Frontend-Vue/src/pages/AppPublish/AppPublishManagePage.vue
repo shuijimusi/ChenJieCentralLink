@@ -298,10 +298,6 @@
                 <AppstoreOutlined :style="{ color: '#247fff', fontSize: '16px' }" />
                 {{ detailApp.name }}
               </span>
-              <a-button size="small" class="lp-previewEntry" @click="enterAppPreview">
-                <template #icon><EyeOutlined /></template>
-                应用预览
-              </a-button>
             </div>
             <div class="lp-rightHeaderRight">
               <a-button v-if="detailApp.status === 'published'" @click="unpublishFromDetail">取消发布</a-button>
@@ -366,6 +362,10 @@
                 <span class="lp-detailLabel">发布时间</span>
                 <span class="lp-detailValue">{{ detailApp.publishedAt || '-' }}</span>
               </div>
+              <div class="lp-detailCell">
+                <span class="lp-detailLabel">ApiKey</span>
+                <span class="lp-detailValue lp-noSelect">{{ detailApp.apiKey || '-' }}</span>
+              </div>
               <div class="lp-detailCell is-full">
                 <span class="lp-detailLabel">对外地址</span>
                 <span class="lp-detailValue">
@@ -383,13 +383,18 @@
               <div class="lp-publishPanelField">
                 <span class="lp-detailLabel">外部链接</span>
                 <div class="lp-detailValue lp-publishPanelValue">
-                  <a-input readonly :value="detailPublishPrefix || '未发布'" />
-                  <a
-                    v-if="detailPublishUrl"
-                    class="lp-link lp-publishPanelLink"
-                    @click="openPublishInNewTab"
-                    >内容预览</a
-                  >
+                  <a-input
+                    class="lp-publishPrefixInput"
+                    readonly
+                    tabindex="-1"
+                    :value="detailPublishPrefix || '未发布'"
+                  />
+                  <CopyOutlined
+                    class="lp-copyIcon"
+                    :class="{ 'is-disabled': !detailPublishPrefix }"
+                    @click="copyParamText(detailPublishPrefix)"
+                  />
+                  <a class="lp-link lp-publishPanelLink" @click="enterAppPreview">内容预览</a>
                 </div>
               </div>
               <a-table
@@ -1007,14 +1012,7 @@ const onPreviewFullscreenKeydown = (event: KeyboardEvent) => {
   }
 };
 
-/** 内容预览：用当前 ApiKey 打开真实发布页（模板里的 {ApiKey} 不能直接访问） */
-const openPublishInNewTab = () => {
-  const app = detailApp.value;
-  const prefix = detailPublishPrefix.value;
-  if (!app || !prefix || app.status !== 'published') return;
-  const apiKey = app.apiKey ? `&ApiKey=${encodeURIComponent(app.apiKey)}` : '';
-  window.open(`${prefix}?UserName=&Name=&Department=&Role=${apiKey}`, '_blank', 'noopener');
-};
+/** spec152：内容预览右键入口已移除，统一由「内容预览」进入内嵌预览 */
 
 const copyParamText = async (text?: string) => {
   if (!text) return;
@@ -2044,8 +2042,15 @@ const moveFolderOptions = computed(() => {
   word-break: break-all;
 }
 
+/* spec152：ApiKey 只做展示，不可选中、不可复制 */
+.lp-noSelect {
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .lp-publishUrlText {
-  color: rgba(0, 112, 243, 0.9);
+  color: rgba(26, 26, 26, 0.88);
   word-break: break-all;
 }
 
@@ -2053,8 +2058,25 @@ const moveFolderOptions = computed(() => {
   color: rgba(26, 26, 26, 0.3);
 }
 
-.lp-previewEntry {
-  flex-shrink: 0;
+/* spec152：外部链接保持原只读输入框外观，但不可聚焦、不可选中 */
+.lp-publishPrefixInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 复制图标与接收参数列一致 */
+.lp-copyIcon {
+  flex: none;
+  color: #0070f3;
+  cursor: pointer;
+}
+
+.lp-copyIcon.is-disabled {
+  color: rgba(26, 26, 26, 0.25);
+  cursor: not-allowed;
 }
 
 /* spec151：应用预览整页嵌入右侧窗口 */
@@ -2124,6 +2146,10 @@ const moveFolderOptions = computed(() => {
   height: 900px;
   border: 0;
   background: #fff;
+  /* spec152：内嵌预览只读，禁止在预览页里操作 */
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .lp-appPreviewEmpty {
@@ -2157,11 +2183,13 @@ const moveFolderOptions = computed(() => {
 .lp-publishPanelValue {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   padding: 8px 12px;
 }
 
+/* spec152：复制图标紧跟链接值，内容预览单独靠右 */
 .lp-publishPanelLink {
   flex-shrink: 0;
+  margin-left: 8px;
 }
 </style>
