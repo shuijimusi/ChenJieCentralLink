@@ -189,15 +189,16 @@
       </div>
 
       <div v-else class="lp-resource">
+        <LeftCollapseToggle />
         <div class="lp-resourceLeft">
           <div class="lp-leftBtns">
             <a-button class="lp-btnFolder" @click="createFolderInline()">
               <template #icon><FolderTreeIcon /></template>
               新建文件夹
             </a-button>
-            <a-button type="primary" class="lp-btnDataset" @click="openCreate">
+            <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
               <PlusOutlined />
-              <span>新建工具</span>
+              <span>新增</span>
             </a-button>
           </div>
           <div class="lp-searchBox">
@@ -367,7 +368,7 @@
                       </span>
                     </template>
                   </span>
-                  <template v-if="renamingPath !== String(node.key) && node.type !== 'root'">
+                  <template v-if="renamingPath !== String(node.key)">
                     <span class="lp-treeActions" @click.stop>
                       <a-dropdown
                         v-if="node.type !== 'tool'"
@@ -383,7 +384,12 @@
                           </a-menu>
                         </template>
                       </a-dropdown>
-                      <a-dropdown :trigger="['click']" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
+                      <a-dropdown
+                        v-if="node.type !== 'root'"
+                        :trigger="['click']"
+                        placement="bottomRight"
+                        :overlay-style="{ zIndex: 2100 }"
+                      >
                         <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                         <template #overlay>
                           <a-menu
@@ -526,9 +532,9 @@
                   <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
                   新建文件夹
                 </a-button>
-                <a-button type="primary" @click="openCreate">
+                <a-button type="primary" class="lp-btnAdd" @click="openCreate">
                   <template #icon><PlusOutlined /></template>
-                  新建工具
+                  新增
                 </a-button>
               </div>
               <span class="lp-resMeta lp-resMetaBelow">
@@ -577,6 +583,7 @@
     </template>
 
     <div v-if="view === 'logs'" class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <div class="lp-searchBox">
           <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
@@ -926,6 +933,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
@@ -1423,6 +1431,20 @@ const selectFolder = (path: string) => {
   expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', ...keys]));
 };
 
+/** 与企业数据一致：再次点击已选中的文件夹时收缩。 */
+const toggleFolder = (path: string) => {
+  if (path === 'all') {
+    selectFolder(path);
+    return;
+  }
+  const wasSelected = selectedFolder.value === path;
+  const isExpanded = expandedKeys.value.includes(path);
+  selectFolder(path);
+  if (wasSelected && isExpanded) {
+    expandedKeys.value = expandedKeys.value.filter((key) => String(key) !== path);
+  }
+};
+
 /** 点击即建：在当前选中目录下新建文件夹，随后内联重命名（对齐企业数据页） */
 const createFolderInline = async (parent?: string) => {
   // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
@@ -1549,12 +1571,13 @@ const commitRename = async (path: string, rawName: string) => {
 const onPlusMenu = (info: any, node: any) => {
   info?.domEvent?.stopPropagation?.();
   const key = String(node?.key ?? '');
+  const parentPath = key === 'all' ? '' : key;
   if (info.key === 'folder') {
-    createFolderInline(key);
+    createFolderInline(parentPath);
     return;
   }
   if (toolsSearchMode.value) keyword.value = '';
-  selectFolder(key);
+  selectFolder(key || 'all');
   nextTick(() => openCreate());
 };
 
@@ -2182,7 +2205,7 @@ const onToolTreeSelect = (_keys: (string | number)[], info: any) => {
     return;
   }
   const key = String(node.key ?? '');
-  if (key) selectFolder(key);
+  if (key) toggleFolder(key);
 };
 
 const onLogTreeSelect = (_keys: (string | number)[], info: any) => {
@@ -2197,7 +2220,13 @@ const onLogTreeSelect = (_keys: (string | number)[], info: any) => {
     logExpandedKeys.value = ['all'];
     return;
   }
+  const wasSelected = logSelection.value?.kind === 'folder' && logSelection.value.path === key;
+  const isExpanded = logExpandedKeys.value.includes(key);
   logSelection.value = { key, kind: 'folder', path: key };
+  if (wasSelected && isExpanded) {
+    logExpandedKeys.value = logExpandedKeys.value.filter((item) => String(item) !== key);
+    return;
+  }
   const keys: string[] = [];
   let cursor = key;
   while (cursor.includes('/')) {

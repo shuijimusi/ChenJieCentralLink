@@ -8,6 +8,7 @@
     </template>
 
     <div class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <a-button type="primary" block style="height: 32px; margin-bottom: 12px" @click="openCreate">
           <template #icon><PlusOutlined /></template>
@@ -261,6 +262,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';

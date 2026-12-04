@@ -16,6 +16,7 @@
     </template>
 
     <div class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
           <a-button class="lp-btnFolder" @click="createFolderInline()">
@@ -716,6 +717,7 @@ import {
   SearchOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';

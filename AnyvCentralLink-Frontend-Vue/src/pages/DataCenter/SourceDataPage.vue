@@ -8,15 +8,16 @@
     </template>
 
     <div v-if="!createOpen" class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
           <a-button class="lp-btnFolder" @click="createFolder(selectedPath)">
             <template #icon><FolderFilled style="color: #fab007" /></template>
             新建文件夹
           </a-button>
-          <a-button type="primary" class="lp-btnDataset" @click="openCreate">
+          <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
             <template #icon><PlusOutlined /></template>
-            新建数据表
+            新增
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -742,6 +743,7 @@ import {
   TableOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
@@ -1397,10 +1399,16 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
     return;
   }
   if (node.type === 'conn' && node.connectionId) {
-    selectConnection(node.connectionId);
-    expandedKeys.value = Array.from(
-      new Set([...expandedKeys.value, 'all', connKey(node.connectionId)]),
-    );
+    const connId = String(node.connectionId);
+    const key = connKey(connId);
+    const wasSelected = selectedConnectionId.value === connId && !selectedPath.value;
+    const isExpanded = expandedKeys.value.includes(key);
+    selectConnection(connId);
+    if (wasSelected && isExpanded) {
+      expandedKeys.value = expandedKeys.value.filter((item) => String(item) !== key);
+    } else {
+      expandedKeys.value = Array.from(new Set([...expandedKeys.value, 'all', key]));
+    }
     return;
   }
   if (node.type === 'folder' && node.connectionId && node.path) {

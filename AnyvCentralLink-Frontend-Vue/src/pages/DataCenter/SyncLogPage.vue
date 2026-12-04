@@ -5,6 +5,7 @@
     </template>
 
     <div class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <div class="lp-searchBox">
           <a-dropdown trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
@@ -203,6 +204,7 @@ import {
   TableOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
@@ -210,6 +212,7 @@ import EmptyBlock from '../../components/live/EmptyBlock.vue';
 import {
   customTableApi,
   dataSourceApi,
+  dataSourceFolderApi,
   syncLogApi,
   type CustomTableItem,
   type DataSourceTable,
@@ -228,6 +231,8 @@ type FolderItem = { id: string; name: string; folder: string };
 
 const sourceTables = ref<DataSourceTable[]>([]);
 const customTables = ref<CustomTableItem[]>([]);
+const customFolders = ref<string[]>([]);
+const sourceFolders = ref<{ databaseName: string; path: string }[]>([]);
 const logs = ref<SyncLogItem[]>([]);
 const loading = ref(false);
 const treeKeyword = ref('');
@@ -304,6 +309,7 @@ const renderTables = (
   kind: 'source' | 'custom',
   scope: string,
   rawKw: string,
+  folderPaths: string[] = [],
 ): any[] => {
   interface FolderNode {
     name: string;
@@ -312,6 +318,22 @@ const renderTables = (
     tables: FolderItem[];
   }
   const root: FolderNode = { name: '', path: '', children: new Map(), tables: [] };
+  const ensureFolder = (path: string) => {
+    const parts = path.split('/').map((part) => part.trim()).filter(Boolean);
+    let node = root;
+    parts.forEach((part) => {
+      if (!node.children.has(part)) {
+        node.children.set(part, {
+          name: part,
+          path: node.path ? `${node.path}/${part}` : part,
+          children: new Map(),
+          tables: [],
+        });
+      }
+      node = node.children.get(part)!;
+    });
+  };
+  folderPaths.forEach(ensureFolder);
   items.forEach((item) => {
     const parts = String(item.folder || '')
       .split('/')
@@ -387,6 +409,7 @@ const buildSyncTree = (rawKw: string) => {
       'custom',
       'custom||',
       rawKw,
+      customFolders.value,
     ),
   };
   filterMap.set('custom', { tableKind: 'custom' });
@@ -430,6 +453,7 @@ const buildSyncTree = (rawKw: string) => {
               'source',
               `${group.name}||${database}`,
               rawKw,
+              sourceFolders.value.filter((folder) => folder.databaseName === database).map((folder) => folder.path),
             ),
           };
         });
@@ -445,6 +469,13 @@ const buildSyncTree = (rawKw: string) => {
 };
 
 const treeData = computed(() => buildSyncTree(treeKeyword.value));
+
+const collectExpandableKeys = (nodes: any[]): string[] =>
+  nodes.flatMap((node) =>
+    Array.isArray(node.children) && node.children.length
+      ? [String(node.key), ...collectExpandableKeys(node.children)]
+      : [],
+  );
 
 /** 只读页：搜索时展示扁平结果（名称 + 路径），不提供行操作 */
 const searchResults = computed<any[]>(() => {
@@ -478,21 +509,18 @@ const filteredLogs = computed(() => {
   return logs.value.filter((log) => {
     if (statusFilter.value !== 'all' && log.status !== statusFilter.value) return false;
     if (typeFilter.value !== 'all' && log.jobType !== typeFilter.value) return false;
-    if (filter.tableId && log.tableId !== filter.tableId) return false;
-    if (filter.tableKind === 'custom') return false;
+    if (filter.tableId && log.tableId !== filter.tableId && log.customTableId !== filter.tableId) return false;
+    if (filter.tableKind && log.tableKind && log.tableKind !== filter.tableKind) return false;
     if (filter.connectionName && log.connectionName !== filter.connectionName) return false;
     if (filter.databaseName && log.databaseName !== filter.databaseName) return false;
     if (filter.folderPath) {
-      const ids = new Set(
-        sourceTables.value
-          .filter(
-            (table) =>
-              (table.folder || '') === filter.folderPath ||
-              (table.folder || '').startsWith(`${filter.folderPath}/`),
-          )
-          .map((table) => table.id),
-      );
-      if (!ids.has(log.tableId)) return false;
+      const inFolder = (folder: string) =>
+        folder === filter.folderPath || folder.startsWith(`${filter.folderPath}/`);
+      const ids = new Set<string>([
+        ...sourceTables.value.filter((table) => inFolder(table.folder || '')).map((table) => table.id),
+        ...customTables.value.filter((table) => inFolder(table.folder || '')).map((table) => table.id),
+      ]);
+      if (!ids.has(log.tableId) && !ids.has(log.customTableId || '')) return false;
     }
     if (!kw) return true;
     return `${log.displayName} ${log.tableName} ${log.connectionName} ${log.databaseName} ${log.message || ''}`
@@ -541,17 +569,17 @@ const durationText = (log: SyncLogItem) => {
 
 const loadTables = async () => {
   try {
-    const [source, custom] = await Promise.all([
+    const [source, custom, customFoldersRes, sourceFoldersRes] = await Promise.all([
       dataSourceApi.list({ page: 1, pageSize: 1000 }),
       customTableApi.list({ page: 1, pageSize: 1000 }),
+      customTableApi.folders(),
+      dataSourceFolderApi.list(),
     ]);
     sourceTables.value = source.list || [];
     customTables.value = custom.list || [];
-    const root = treeData.value[0];
-    expandedKeys.value = [
-      'all',
-      ...(root?.children || []).map((node: any) => node.key),
-    ];
+    customFolders.value = (customFoldersRes || []).map((folder) => folder.path);
+    sourceFolders.value = sourceFoldersRes || [];
+    expandedKeys.value = ['all', ...collectExpandableKeys(treeData.value)];
   } catch (error) {
     message.error(`数据表加载失败：${(error as Error).message}`);
   }
@@ -587,7 +615,23 @@ const onExpand = (keys: any[]) => {
 const onSelect = (keys: any[], info: any) => {
   if (!keys.length) return;
   const key = String(keys[0]);
+  const node = info?.node?.dataRef ?? info?.node ?? {};
+  if (node.type === 'table') {
+    updateSelection(key, String(info?.node?.title || ''));
+    return;
+  }
+  const wasSelected = selectedKey.value === key;
+  const isExpanded = expandedKeys.value.includes(key);
   updateSelection(key, String(info?.node?.title || ''));
+  if (key === 'all') {
+    expandedKeys.value = ['all'];
+    return;
+  }
+  if (wasSelected && isExpanded) {
+    expandedKeys.value = expandedKeys.value.filter((item) => String(item) !== key);
+  } else {
+    expandedKeys.value = Array.from(new Set([...expandedKeys.value, key]));
+  }
 };
 const selectAll = () => {
   updateSelection('all', '');

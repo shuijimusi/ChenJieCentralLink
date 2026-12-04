@@ -457,6 +457,7 @@
 
 /* ---------------- 左侧目录 + 右侧内容 ---------------- */
 .lp-resource {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -471,6 +472,44 @@
   flex-direction: column;
   min-height: 0;
   background: var(--lp-bg-container);
+}
+
+/* spec156：左栏收起/展开按钮，落在左栏右边界与顶线的交界处 */
+.lp-leftCollapse {
+  position: absolute;
+  top: 0;
+  left: 270px;
+  transform: translate(-50%, -50%);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--lp-border);
+  border-radius: 50%;
+  background: var(--lp-bg-container);
+  color: var(--lp-text-tertiary);
+  font-size: 10px;
+  line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease, left 0.2s ease, transform 0.2s ease;
+}
+
+.lp-leftCollapse:hover {
+  color: var(--lp-primary);
+  border-color: var(--lp-primary);
+}
+
+.lp-resource.is-left-collapsed .lp-resourceLeft {
+  display: none;
+}
+
+.lp-resource.is-left-collapsed .lp-leftCollapse {
+  left: 0;
+  transform: translate(0, -50%);
 }
 
 .lp-leftBtns {
@@ -512,6 +551,17 @@
 .lp-leftBtns .lp-btnDataset > span {
   display: inline-flex;
   align-items: center;
+}
+
+/* 单项新增按钮：与企业数据同宽同高，内容居中且无下拉标志 */
+.lp-leftBtns .lp-btnAdd,
+.lp-rightHeaderRight .lp-btnAdd {
+  justify-content: center !important;
+  text-align: center;
+}
+.lp-leftBtns .lp-btnAdd .ant-btn-icon,
+.lp-rightHeaderRight .lp-btnAdd .ant-btn-icon {
+  margin-inline-end: 2px;
 }
 
 .lp-leftBtns .lp-btnDataset .ant-btn-icon {
@@ -3025,6 +3075,12 @@
 .lp-treeAction:hover{background:transparent!important}
 /* spec134: 操作区固定宽度 46px；只有一个按钮时同样宽度并右对齐 */
 .lp-treeActions{width:46px!important;box-sizing:border-box!important;justify-content:flex-end!important}
+/* 重命名编辑态不显示右侧纯色覆盖小窗，提交/取消后才恢复 */
+.lp-treeBox .ant-tree-treenode:has(.lp-renameInput),
+.lp-treeBox .ant-tree-treenode:has(.lp-renameTableInput){padding-right:0!important}
+.lp-treeBox .ant-tree-treenode:has(.lp-renameInput) .lp-treeActions,
+.lp-treeBox .ant-tree-treenode:has(.lp-renameTableInput) .lp-treeActions,
+.lp-searchResult:has(.lp-renameInput) .lp-treeActions{display:none!important;background:transparent!important}
 /* spec135: 搜索字段下拉与扁平搜索结果（对齐目标企业数据页） */
 .lp-searchScopeMenu{min-width:120px;padding:6px;border:1px solid #eee;border-radius:8px;background:#fff;box-shadow:0 6px 16px rgba(0,0,0,.12)}
 .lp-searchScopeItem{padding:10px 12px;border-radius:6px;font-size:14px;color:#1a1a1a;cursor:pointer}

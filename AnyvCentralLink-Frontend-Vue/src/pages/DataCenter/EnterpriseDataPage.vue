@@ -155,6 +155,7 @@
     </template>
 
     <div class="lp-resource">
+      <LeftCollapseToggle />
       <!-- 左侧目录树 -->
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
@@ -724,6 +725,7 @@ import {
   SettingOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import ColumnSetting, { type ColumnSettingOption } from '../../components/live/ColumnSetting.vue';

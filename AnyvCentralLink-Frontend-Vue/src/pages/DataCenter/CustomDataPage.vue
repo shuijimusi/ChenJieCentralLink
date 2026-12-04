@@ -112,15 +112,16 @@
     </template>
 
     <div class="lp-resource">
+      <LeftCollapseToggle />
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
           <a-button class="lp-btnFolder" @click="createFolder()">
             <template #icon><FolderFilled style="color: #fab007" /></template>
             新建文件夹
           </a-button>
-          <a-button type="primary" class="lp-btnDataset" @click="openEditor()">
+          <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openEditor()">
             <template #icon><PlusOutlined /></template>
-            <span>新建数据表</span>
+            <span>新增</span>
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -445,9 +446,9 @@
               <template #icon><FolderFilled style="color: #fab007" /></template>
               新建文件夹
             </a-button>
-            <a-button type="primary" @click="openEditor()">
+            <a-button type="primary" class="lp-btnAdd" @click="openEditor()">
               <template #icon><PlusOutlined /></template>
-              新建数据表
+              新增
             </a-button>
           </div>
           <span class="lp-resMeta lp-resMetaBelow">
@@ -565,6 +566,7 @@ import {
   TableOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
@@ -824,6 +826,20 @@ const selectFolder = (path: string) => {
     expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...ancestors, path]));
   } else {
     expandedKeys.value = ['all'];
+  }
+};
+
+/** 与企业数据一致：再次点击已选中的文件夹时收缩。 */
+const toggleFolder = (path: string) => {
+  if (path === 'all') {
+    selectFolder(path);
+    return;
+  }
+  const wasSelected = selectedFolder.value === path;
+  const isExpanded = expandedKeys.value.includes(path);
+  selectFolder(path);
+  if (wasSelected && isExpanded) {
+    expandedKeys.value = expandedKeys.value.filter((key) => String(key) !== path);
   }
 };
 
@@ -1194,7 +1210,7 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
     return;
   }
   const key = String(node.key ?? '');
-  if (key) selectFolder(key);
+  if (key) toggleFolder(key);
 };
 
 const onTreeMenu = (info: any, node: any) => {
