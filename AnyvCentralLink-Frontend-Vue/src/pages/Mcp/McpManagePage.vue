@@ -191,7 +191,7 @@
       <div v-else class="lp-resource">
         <div class="lp-resourceLeft">
           <div class="lp-leftBtns">
-            <a-button class="lp-btnFolder" @click="createFolderInline">
+            <a-button class="lp-btnFolder" @click="createFolderInline()">
               <template #icon><FolderTreeIcon /></template>
               新建文件夹
             </a-button>
@@ -274,14 +274,20 @@
                   <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
                 </span>
                 <span class="lp-treeActions" @click.stop>
-                  <span
+                  <a-dropdown
                     v-if="item.type === 'folder'"
-                    class="lp-treeAction"
-                    title="新建子文件夹"
-                    @click="createFolderInline(String(item.key))"
+                    trigger="click"
+                    placement="bottomLeft"
+                    :overlay-style="{ zIndex: 2100 }"
                   >
-                    <PlusOutlined style="font-size: 11px" />
-                  </span>
+                    <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                    <template #overlay>
+                      <a-menu @click="(info) => onPlusMenu(info, item)">
+                        <a-menu-item key="folder">新建文件夹</a-menu-item>
+                        <a-menu-item key="tool">新建工具</a-menu-item>
+                      </a-menu>
+                    </template>
+                  </a-dropdown>
                   <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
@@ -298,7 +304,7 @@
                           重命名
                         </a-menu-item>
                         <a-menu-item key="move">
-                          <template #icon><FolderFilled style="font-size: 16px" /></template>
+                          <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
                           移动到
                         </a-menu-item>
                         <a-menu-item key="delete" danger>
@@ -363,14 +369,20 @@
                   </span>
                   <template v-if="renamingPath !== String(node.key) && node.type !== 'root'">
                     <span class="lp-treeActions" @click.stop>
-                      <span
+                      <a-dropdown
                         v-if="node.type !== 'tool'"
-                        class="lp-treeAction"
-                        title="新建子文件夹"
-                        @click="createFolderInline(String(node.key))"
+                        trigger="click"
+                        placement="bottomLeft"
+                        :overlay-style="{ zIndex: 2100 }"
                       >
-                        <PlusOutlined :style="{ fontSize: '11px' }" />
-                      </span>
+                        <span class="lp-treeAction" title="新建"><PlusOutlined :style="{ fontSize: '11px' }" /></span>
+                        <template #overlay>
+                          <a-menu @click="(info) => onPlusMenu(info, node)">
+                            <a-menu-item key="folder">新建文件夹</a-menu-item>
+                            <a-menu-item key="tool">新建工具</a-menu-item>
+                          </a-menu>
+                        </template>
+                      </a-dropdown>
                       <a-dropdown :trigger="['click']" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                         <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                         <template #overlay>
@@ -387,7 +399,7 @@
                               重命名
                             </a-menu-item>
                             <a-menu-item key="move">
-                              <template #icon><FolderFilled :style="{ fontSize: '16px' }" /></template>
+                              <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
                               移动到
                             </a-menu-item>
                             <a-menu-item key="delete" danger>
@@ -510,7 +522,7 @@
                 </span>
               </div>
               <div v-if="selectedFolder !== 'all'" class="lp-rightHeaderRight">
-                <a-button @click="openFolderModal">
+                <a-button @click="createFolderInline()">
                   <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
                   新建文件夹
                 </a-button>
@@ -904,6 +916,7 @@ import {
   FileTextOutlined,
   FilterOutlined,
   FolderFilled,
+  FolderOpenOutlined,
   HomeFilled,
   MoreOutlined,
   PlayCircleOutlined,
@@ -1085,6 +1098,7 @@ const docOpen = ref(false);
 const folderItems = ref<FolderItem[]>([]);
 const allTools = ref<McpTool[]>([]);
 const selectedFolder = ref('all');
+const selectedToolKey = ref<string | null>(null);
 const expandedKeys = ref<(string | number)[]>(['all']);
 const renamingPath = ref<string | null>(null);
 const moveTool = ref<McpTool | null>(null);
@@ -1370,7 +1384,9 @@ const sortedRows = computed(() => {
 const toolsSearchMode = computed(() => keyword.value.trim().length > 0);
 const logsSearchMode = computed(() => logKeyword.value.trim().length > 0);
 /** 重命名时把选中态落到当前行，便于看清正在编辑哪一行 */
-const toolsSelectedKeys = computed(() => (renamingPath.value ? [renamingPath.value] : [selectedFolder.value]));
+const toolsSelectedKeys = computed(() =>
+  renamingPath.value ? [renamingPath.value] : selectedToolKey.value ? [selectedToolKey.value] : [selectedFolder.value],
+);
 
 /** 搜索结果里把命中的关键词高亮 */
 const highlightParts = (text: string, rawKeyword: string) => {
@@ -1390,6 +1406,7 @@ const highlightParts = (text: string, rawKeyword: string) => {
 };
 
 const selectFolder = (path: string) => {
+  selectedToolKey.value = null;
   detailTool.value = null;
   selectedFolder.value = path;
   page.value = 1;
@@ -1410,7 +1427,8 @@ const selectFolder = (path: string) => {
 const createFolderInline = async (parent?: string) => {
   // 搜索态下先退出搜索，保证新建后的目录树与重命名输入框能立即渲染
   if (toolsSearchMode.value) keyword.value = '';
-  const parentPath = parent !== undefined ? parent : selectedFolder.value === 'all' ? '' : selectedFolder.value;
+  const safeParent = typeof parent === 'string' ? parent : undefined;
+  const parentPath = safeParent !== undefined ? safeParent : selectedFolder.value === 'all' ? '' : selectedFolder.value;
   const suffix = Math.random().toString(36).slice(2, 7).toUpperCase();
   const path = parentPath ? `${parentPath}/新建文件夹_${suffix}` : `新建文件夹_${suffix}`;
   try {
@@ -1525,6 +1543,19 @@ const commitRename = async (path: string, rawName: string) => {
   }
   await load();
   message.success('文件夹已重命名');
+};
+
+/** 「+」下拉：新建文件夹或新建工具 */
+const onPlusMenu = (info: any, node: any) => {
+  info?.domEvent?.stopPropagation?.();
+  const key = String(node?.key ?? '');
+  if (info.key === 'folder') {
+    createFolderInline(key);
+    return;
+  }
+  if (toolsSearchMode.value) keyword.value = '';
+  selectFolder(key);
+  nextTick(() => openCreate());
 };
 
 const onFolderMenu = (info: any, path: string) => {
@@ -1648,10 +1679,12 @@ const closeEditor = () => {
 
 const openDetail = (record: McpTool) => {
   detailTool.value = record;
+  selectedToolKey.value = `tool:${record.id}`;
 };
 
 const closeDetail = () => {
   detailTool.value = null;
+  selectedToolKey.value = null;
 };
 
 const openFolderFromDetail = (folder: string) => {
@@ -2143,6 +2176,7 @@ const logsSearchResults = computed<any[]>(() => {
 const onToolTreeSelect = (_keys: (string | number)[], info: any) => {
   const node = info?.node?.dataRef ?? info?.node ?? {};
   if (node.type === 'tool' && node.toolId) {
+    selectedToolKey.value = String(node.key ?? `tool:${node.toolId}`);
     const tool = allTools.value.find((item) => item.id === node.toolId);
     if (tool) openDetail(tool);
     return;
@@ -2176,6 +2210,7 @@ const onLogTreeSelect = (_keys: (string | number)[], info: any) => {
 /** 点击扁平搜索结果 —— 工具直接查看日志，文件夹清空搜索后进入 */
 const onToolSearchResultClick = (item: any) => {
   if (item.type === 'tool') {
+    selectedToolKey.value = String(item.key ?? `tool:${item.toolId}`);
     const tool = allTools.value.find((row) => row.id === item.toolId);
     if (tool) openDetail(tool);
     return;

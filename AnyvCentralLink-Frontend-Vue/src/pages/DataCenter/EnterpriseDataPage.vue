@@ -261,19 +261,28 @@
                 <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
               </span>
               <span class="lp-treeActions" @click.stop>
-                <span
-                  v-if="item.type === 'folder'"
-                  class="lp-treeAction"
-                  title="新建子文件夹"
-                  @click="createSubFolder({ key: item.path, type: 'folder' })"
-                >
-                  <PlusOutlined style="font-size: 11px" />
-                </span>
+                <a-dropdown v-if="item.type === 'folder'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                  <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info) => onPlusMenu(info, item)">
+                      <a-menu-item key="folder">新建文件夹</a-menu-item>
+                      <a-menu-item v-for="type in DATASET_TYPES" :key="type.value">{{ type.label }}</a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
                 <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                   <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                   <template #overlay>
                     <a-menu @click="(info) => onSearchMenu(info, item)">
                       <template v-if="item.type === 'table'">
+                        <a-menu-item key="rename">
+                          <template #icon><EditOutlined style="font-size: 16px" /></template>
+                          重命名
+                        </a-menu-item>
+                        <a-menu-item key="move">
+                          <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
+                          移动到
+                        </a-menu-item>
                         <a-menu-item key="delete" danger>
                           <template #icon><DeleteOutlined style="font-size: 16px" /></template>
                           删除
@@ -348,19 +357,28 @@
                   </template>
                 </span>
                 <span v-if="String(node.key) !== renamingPath" class="lp-treeActions" @click.stop>
-                  <span
-                    v-if="node.type !== 'table'"
-                    class="lp-treeAction"
-                    title="新建子文件夹"
-                    @click="createSubFolder(node)"
-                  >
-                    <PlusOutlined style="font-size: 11px" />
-                  </span>
+                  <a-dropdown v-if="node.type !== 'table'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                    <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                    <template #overlay>
+                      <a-menu @click="(info) => onPlusMenu(info, node)">
+                        <a-menu-item key="folder">新建文件夹</a-menu-item>
+                        <a-menu-item v-for="type in DATASET_TYPES" :key="type.value">{{ type.label }}</a-menu-item>
+                      </a-menu>
+                    </template>
+                  </a-dropdown>
                   <a-dropdown v-if="node.type !== 'root'" trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                     <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
                         <template v-if="node.type === 'table'">
+                          <a-menu-item key="rename">
+                            <template #icon><EditOutlined style="font-size: 16px" /></template>
+                            重命名
+                          </a-menu-item>
+                          <a-menu-item key="move">
+                            <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
+                            移动到
+                          </a-menu-item>
                           <a-menu-item key="delete" danger>
                             <template #icon><DeleteOutlined style="font-size: 16px" /></template>
                             删除
@@ -642,11 +660,16 @@
     <a-modal
       class="lp-moveModal"
       :width="540"
-      :title="moveTarget ? `将文件夹【${leafName(moveTarget)}】移动到` : '移动到'"
-      :open="Boolean(moveTarget)"
+      :title="moveTable ? `将数据表【${moveTable.name}】移动到` : moveTarget ? `将文件夹【${leafName(moveTarget)}】移动到` : '移动到'"
+      :open="Boolean(moveTarget || moveTable)"
       ok-text="确定"
       cancel-text="取消"
-      @cancel="moveTarget = null"
+      @cancel="
+        () => {
+          moveTarget = null;
+          moveTable = null;
+        }
+      "
       @ok="submitMove"
     >
       <a-input
@@ -899,6 +922,7 @@ const renameValue = ref('');
 const renameDone = ref(false);
 const renameInputRef = ref<any>(null);
 const moveTarget = ref<string | null>(null);
+const moveTable = ref<DataTableItem | null>(null);
 const moveTo = ref('');
 const moveKeyword = ref('');
 
@@ -1068,7 +1092,11 @@ const creatorOptions = computed(() => [
 ]);
 
 const selectedTreeKeys = computed(() =>
-  previewTable.value ? [`table:${previewTable.value.id}`] : [selectedFolder.value],
+  renamingPath.value
+    ? [renamingPath.value]
+    : previewTable.value
+      ? [`table:${previewTable.value.id}`]
+      : [selectedFolder.value],
 );
 
 const rowSelection = computed(() => ({
@@ -1117,6 +1145,16 @@ const inTreeScope = (path: string) =>
   !treeScopeRoot.value || path === treeScopeRoot.value || path.startsWith(`${treeScopeRoot.value}/`);
 
 /* ------------------------------ 目录操作 ------------------------------ */
+
+/** 表节点内联重命名 */
+const startTableTreeRename = (row: DataTableItem) => {
+  renamingPath.value = `table:${row.id}`;
+  renameValue.value = row.name;
+  renameDone.value = false;
+  document.removeEventListener('mousedown', onRenameOutside, true);
+  window.setTimeout(() => document.addEventListener('mousedown', onRenameOutside, true), 0);
+  nextTick(() => focusRenameInput());
+};
 
 const startRename = (path: string) => {
   renamingPath.value = path;
@@ -1212,6 +1250,20 @@ const commitRename = async (path: string, cancel = false) => {
   const name = renameValue.value.trim();
   renamingPath.value = null;
   unbindRenameOutside();
+  // 表节点重命名
+  if (path.startsWith('table:')) {
+    const row = tables.value.find((item) => item.id === path.slice(6));
+    if (cancel || !row || !name || name === row.name) return;
+    try {
+      await tableApi.update(row.id, { name });
+    } catch (error) {
+      message.error(`重命名失败：${(error as Error).message}`);
+      return;
+    }
+    reload();
+    message.success('数据表已重命名');
+    return;
+  }
   if (cancel || !name || name === leafName(path)) return;
   try {
     await folderApi.rename(path, name);
@@ -1236,6 +1288,19 @@ const createSubFolder = (node: any) => {
   void createFolder(node?.type === 'root' ? undefined : String(node?.key ?? ''));
 };
 
+/** 「+」下拉：新建文件夹或该页面支持的各类数据集 */
+const onPlusMenu = (info: any, node: any) => {
+  info?.domEvent?.stopPropagation?.();
+  const path = String(node?.path ?? (node?.type === 'root' ? '' : node?.key ?? ''));
+  if (searchMode.value) treeKeyword.value = '';
+  selectFolder(path || 'all');
+  if (info.key === 'folder') {
+    createSubFolder({ key: path, type: 'folder' });
+    return;
+  }
+  nextTick(() => openCreate(String(info.key)));
+};
+
 const toggleFolder = (path: string) => {
   const wasSelected = selectedFolder.value === path;
   const isExpanded = expandedKeys.value.includes(path);
@@ -1246,6 +1311,24 @@ const toggleFolder = (path: string) => {
 };
 
 const submitMove = async () => {
+  if (moveTable.value) {
+    const row = moveTable.value;
+    if (moveTo.value === (row.folder || '')) {
+      moveTable.value = null;
+      message.info('该数据表已在目标位置');
+      return;
+    }
+    try {
+      await tableApi.update(row.id, { folder: moveTo.value });
+    } catch (error) {
+      message.error(`移动失败：${(error as Error).message}`);
+      return;
+    }
+    moveTable.value = null;
+    reload();
+    message.success('数据表已移动');
+    return;
+  }
   if (!moveTarget.value) return;
   if (moveTo.value === parentPathOf(moveTarget.value)) {
     moveTarget.value = null;
@@ -1501,7 +1584,19 @@ const onSearchMenu = (info: any, item: any) => {
   info?.domEvent?.stopPropagation?.();
   if (item.type === 'table') {
     const table = tables.value.find((t) => t.id === item.tableId);
-    if (info.key === 'delete' && table) deleteTable(table);
+    if (!table) return;
+    if (info.key === 'delete') {
+      deleteTable(table);
+    } else if (info.key === 'rename') {
+      treeKeyword.value = '';
+      selectFolder(table.folder || 'all');
+      nextTick(() => startTableTreeRename(table));
+    } else if (info.key === 'move') {
+      moveTarget.value = null;
+      moveTable.value = table;
+      moveTo.value = table.folder || '';
+      moveKeyword.value = '';
+    }
     return;
   }
   const path = String(item.path ?? '');
@@ -1521,11 +1616,18 @@ const onTreeMenu = (info: any, node: any) => {
   info?.domEvent?.stopPropagation?.();
   const key = String(node.key);
   const table = node.type === 'table' ? tables.value.find((t) => t.id === node.tableId) : undefined;
-  if (info.key === 'edit' && table) {
-    openPreview(table);
-  } else if (info.key === 'delete' && table) {
-    deleteTable(table);
-  } else if (info.key === 'rename') {
+  if (table) {
+    if (info.key === 'edit') openPreview(table);
+    else if (info.key === 'rename') startTableTreeRename(table);
+    else if (info.key === 'move') {
+      moveTarget.value = null;
+      moveTable.value = table;
+      moveTo.value = table.folder || '';
+      moveKeyword.value = '';
+    } else if (info.key === 'delete') deleteTable(table);
+    return;
+  }
+  if (info.key === 'rename') {
     // spec112：先选中该节点（触发选择事件），再触发重命名
     selectFolder(key);
     startRename(key);

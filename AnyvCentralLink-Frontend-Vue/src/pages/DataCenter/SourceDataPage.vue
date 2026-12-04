@@ -97,14 +97,20 @@
                 <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
               </span>
               <span class="lp-treeActions" @click.stop>
-                <span
+                <a-dropdown
                   v-if="item.type === 'conn' || item.type === 'folder'"
-                  class="lp-treeAction"
-                  title="新建文件夹"
-                  @click="createSubFolder(item)"
+                  trigger="click"
+                  placement="bottomLeft"
+                  :overlay-style="{ zIndex: 2100 }"
                 >
-                  <PlusOutlined style="font-size: 11px" />
-                </span>
+                  <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info) => onPlusMenu(info, item)">
+                      <a-menu-item key="folder">新建文件夹</a-menu-item>
+                      <a-menu-item key="table">新建数据表</a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
                 <a-dropdown
                   v-if="item.type !== 'conn'"
                   trigger="click"
@@ -115,9 +121,17 @@
                   <template #overlay>
                     <a-menu @click="(info) => onTreeMenu(info, item)">
                       <template v-if="item.type === 'table'">
+                        <a-menu-item key="rename">
+                          <template #icon><EditOutlined style="font-size: 16px" /></template>
+                          重命名
+                        </a-menu-item>
                         <a-menu-item key="move">
-                          <template #icon><FolderFilled style="font-size: 16px" /></template>
+                          <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
                           移动到
+                        </a-menu-item>
+                        <a-menu-item key="delete" danger>
+                          <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                          删除
                         </a-menu-item>
                       </template>
                       <template v-else>
@@ -156,7 +170,20 @@
                 </span>
                 <span class="lp-treeTextWrap">
                   <a-input
-                    v-if="String(node.key) === renamingKey"
+                    v-if="node.type === 'table' && renamingTableId === String(node.tableId)"
+                    ref="renameInputRef"
+                    v-model:value="tableRenameValue"
+                    class="lp-renameInput"
+                    size="small"
+                    :bordered="false"
+                    @click.stop
+                    @press-enter="commitTableRename(node)"
+                    @blur="commitTableRename(node)"
+                    @keydown.stop
+                    @keydown.esc.prevent="cancelTableRename"
+                  />
+                  <a-input
+                    v-else-if="String(node.key) === renamingKey"
                     ref="renameInputRef"
                     v-model:value="renameValue"
                     class="lp-renameInput"
@@ -197,18 +224,24 @@
                   </template>
                 </span>
                 <span
-                  v-if="String(node.key) !== renamingKey && node.type !== 'root'"
+                  v-if="String(node.key) !== renamingKey && renamingTableId !== String(node.tableId ?? '') && node.type !== 'root'"
                   class="lp-treeActions"
                   @click.stop
                 >
-                  <span
+                  <a-dropdown
                     v-if="node.type === 'conn' || node.type === 'folder'"
-                    class="lp-treeAction"
-                    title="新建文件夹"
-                    @click="createSubFolder(node)"
+                    trigger="click"
+                    placement="bottomLeft"
+                    :overlay-style="{ zIndex: 2100 }"
                   >
-                    <PlusOutlined style="font-size: 11px" />
-                  </span>
+                    <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                    <template #overlay>
+                      <a-menu @click="(info) => onPlusMenu(info, node)">
+                        <a-menu-item key="folder">新建文件夹</a-menu-item>
+                        <a-menu-item key="table">新建数据表</a-menu-item>
+                      </a-menu>
+                    </template>
+                  </a-dropdown>
                   <a-dropdown
                     v-if="node.type !== 'conn'"
                     trigger="click"
@@ -219,9 +252,17 @@
                     <template #overlay>
                       <a-menu @click="(info) => onTreeMenu(info, node)">
                         <template v-if="node.type === 'table'">
+                          <a-menu-item key="rename">
+                            <template #icon><EditOutlined style="font-size: 16px" /></template>
+                            重命名
+                          </a-menu-item>
                           <a-menu-item key="move">
-                            <template #icon><FolderFilled style="font-size: 16px" /></template>
+                            <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
                             移动到
+                          </a-menu-item>
+                          <a-menu-item key="delete" danger>
+                            <template #icon><DeleteOutlined style="font-size: 16px" /></template>
+                            删除
                           </a-menu-item>
                         </template>
                         <template v-else>
@@ -692,6 +733,7 @@ import {
   EyeOutlined,
   FilterOutlined,
   FolderFilled,
+  FolderOpenOutlined,
   HomeFilled,
   MoreOutlined,
   PlusOutlined,
@@ -813,8 +855,12 @@ const total = ref(0);
 const selectedConnectionId = ref('');
 const selectedDatabase = ref('');
 const selectedPath = ref('');
+const selectedLeafKey = ref<string | null>(null);
 const expandedKeys = ref<(string | number)[]>(['all']);
 const renamingKey = ref<string | null>(null);
+const renamingTableId = ref<string | null>(null);
+const tableRenameValue = ref('');
+const tableRenameDone = ref(false);
 const renameConnectionId = ref('');
 const renameDatabase = ref('');
 const renamePath = ref('');
@@ -1245,11 +1291,13 @@ watch(treeData, () => {
 onUnmounted(() => unbindRenameOutside());
 
 const selectedKey = computed(() =>
-  !selectedConnectionId.value
-    ? 'all'
-    : selectedPath.value
-      ? folderKey(selectedConnectionId.value, selectedPath.value)
-      : connKey(selectedConnectionId.value),
+  selectedLeafKey.value
+    ? selectedLeafKey.value
+    : !selectedConnectionId.value
+      ? 'all'
+      : selectedPath.value
+        ? folderKey(selectedConnectionId.value, selectedPath.value)
+        : connKey(selectedConnectionId.value),
 );
 const currentName = computed(() =>
   !selectedConnectionId.value
@@ -1302,6 +1350,7 @@ const setTypeFilter = (value: string) => {
 /* ------------------------------ 目录操作 ------------------------------ */
 
 const selectConnection = (connectionId: string) => {
+  selectedLeafKey.value = null;
   selectedConnectionId.value = connectionId;
   selectedDatabase.value = connections.value.find((item) => item.id === connectionId)?.database || '';
   selectedPath.value = '';
@@ -1309,6 +1358,7 @@ const selectConnection = (connectionId: string) => {
 };
 
 const selectDatabasePath = (path: string) => {
+  selectedLeafKey.value = null;
   selectedPath.value = path;
   page.value = 1;
 };
@@ -1320,6 +1370,7 @@ const onExpand = (keys: (string | number)[]) => {
 /** spec137：点击扁平搜索结果 —— 表预览，连接/文件夹清空搜索后进入 */
 const onSearchResultClick = (item: any) => {
   if (item.type === 'table' && item.tableId) {
+    selectedLeafKey.value = String(item.key ?? `table:${item.tableId}`);
     const row = treeTables.value.find((entry) => entry.id === item.tableId);
     if (row) void openPreview(row);
     return;
@@ -1332,11 +1383,13 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const raw = info?.node ?? {};
   const node = raw.dataRef ?? raw;
   if (node.type === 'table' && node.tableId) {
+    selectedLeafKey.value = String(node.key ?? `table:${node.tableId}`);
     const row = treeTables.value.find((item) => item.id === node.tableId);
     if (row) void openPreview(row);
     return;
   }
   // 点击连接 / 文件夹节点时退出详情，回到列表
+  selectedLeafKey.value = null;
   detailTable.value = null;
   if (node.type === 'root') {
     selectConnection('');
@@ -1390,14 +1443,15 @@ const onRenameOutside = (event: MouseEvent) => {
   const target = event.target as HTMLElement | null;
   if (target?.closest?.('input.lp-renameInput')) return;
   // 失焦即触发重命名提交，与输入框 blur 行为一致
-  if (renamingKey.value) void commitRename(renameConnectionId.value, renameDatabase.value, renamePath.value);
+  if (renamingTableId.value) void commitTableRename({ tableId: renamingTableId.value });
+  else if (renamingKey.value) void commitRename(renameConnectionId.value, renameDatabase.value, renamePath.value);
 };
 
 const unbindRenameOutside = () => document.removeEventListener('mousedown', onRenameOutside, true);
 
 /** 树节点里的重命名输入框：等节点渲染出来后真正聚焦并全选默认名 */
 const focusRenameInput = (attempt = 0) => {
-  if (!renamingKey.value) return;
+  if (!renamingKey.value && !renamingTableId.value) return;
   const raw: any = renameInputRef.value;
   const inst = Array.isArray(raw) ? raw[0] : raw;
   const input: HTMLInputElement | null =
@@ -1420,6 +1474,38 @@ const cancelRename = () => {
   renameDone.value = true;
   renamingKey.value = null;
   unbindRenameOutside();
+};
+
+/** 表叶子节点重命名 */
+const startTableRename = (row: DataSourceTable) => {
+  renamingTableId.value = row.id;
+  tableRenameValue.value = row.displayName || row.tableName;
+  tableRenameDone.value = false;
+  nextTick(() => focusRenameInput());
+};
+
+const cancelTableRename = () => {
+  if (!renamingTableId.value) return;
+  tableRenameDone.value = true;
+  renamingTableId.value = null;
+};
+
+const commitTableRename = async (node: any) => {
+  if (tableRenameDone.value) return;
+  tableRenameDone.value = true;
+  const id = String(node?.tableId ?? '');
+  const name = tableRenameValue.value.trim();
+  renamingTableId.value = null;
+  const row = treeTables.value.find((item) => item.id === id);
+  if (!id || !name || name === (row?.displayName || row?.tableName)) return;
+  try {
+    await dataSourceApi.update(id, { displayName: name });
+  } catch (error) {
+    message.error(`重命名失败：${(error as Error).message}`);
+    return;
+  }
+  await refreshAll();
+  message.success('数据表已重命名');
 };
 
 /** 只在数据库名文件夹（含其子文件夹）下新建，第一层数据库节点不允许手动创建（spec82） */
@@ -1523,6 +1609,26 @@ const removeFolder = (connectionId: string, database: string, path: string) => {
   });
 };
 
+/** 「+」下拉：新建文件夹或新建数据表 */
+const onPlusMenu = (info: any, node: any) => {
+  info?.domEvent?.stopPropagation?.();
+  if (searchMode.value) folderKeyword.value = '';
+  const connectionId = String(node?.connectionId ?? selectedConnectionId.value);
+  const database = String(node?.database ?? selectedDatabase.value);
+  const path = node?.type === 'conn' ? '' : String(node?.path ?? '');
+  if (connectionId) {
+    selectedLeafKey.value = null;
+    selectedConnectionId.value = connectionId;
+    selectedDatabase.value = database;
+    selectedPath.value = path;
+  }
+  if (info.key === 'folder') {
+    createSubFolder({ ...node, path, type: node?.type });
+    return;
+  }
+  nextTick(() => openCreate());
+};
+
 const onTreeMenu = (info: any, node: any) => {
   info?.domEvent?.stopPropagation?.();
   if (node.type === 'table') {
@@ -1531,6 +1637,15 @@ const onTreeMenu = (info: any, node: any) => {
     if (info.key === 'preview') void openPreview(row);
     else if (info.key === 'dict') void openDictionary(row);
     else if (info.key === 'move') openMove(row);
+    else if (info.key === 'delete') removeRow(row);
+    else if (info.key === 'rename') {
+      if (searchMode.value) folderKeyword.value = '';
+      selectedConnectionId.value = String(node.connectionId ?? '');
+      selectedDatabase.value = String(node.database ?? '');
+      selectedPath.value = String(node.path ?? '');
+      selectedLeafKey.value = String(node.key ?? `table:${row.id}`);
+      nextTick(() => startTableRename(row));
+    }
     return;
   }
   const connectionId = String(node.connectionId ?? '');
@@ -1777,6 +1892,7 @@ const saveLibraryDictionary = async () => {
 /** 从详情返回列表，可指定要定位到的数据库 / 目录 */
 const backToList = (row?: DataSourceTable, path?: string) => {
   detailTable.value = null;
+  selectedLeafKey.value = null;
   if (row) {
     selectedConnectionId.value = row.connectionId;
     selectedDatabase.value = row.databaseName;
@@ -1787,6 +1903,7 @@ const backToList = (row?: DataSourceTable, path?: string) => {
 
 const openPreview = async (row: DataSourceTable) => {
   detailTable.value = row;
+  selectedLeafKey.value = `table:${row.id}`;
   detailTab.value = 'preview';
   detailPreviewColumns.value = [];
   detailPreviewRows.value = [];

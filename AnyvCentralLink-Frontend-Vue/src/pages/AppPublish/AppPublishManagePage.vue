@@ -104,14 +104,15 @@
                 <span class="lp-searchResultPath" :title="item.subtitle">{{ item.subtitle }}</span>
               </span>
               <span class="lp-treeActions" @click.stop>
-                <span
-                  v-if="item.type === 'folder'"
-                  class="lp-treeAction"
-                  title="新建子文件夹"
-                  @click="createFolderInline(String(item.key))"
-                >
-                  <PlusOutlined style="font-size: 11px" />
-                </span>
+                <a-dropdown v-if="item.type === 'folder'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                  <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                  <template #overlay>
+                    <a-menu @click="(info) => onPlusMenu(info, item)">
+                      <a-menu-item key="folder">新建文件夹</a-menu-item>
+                      <a-menu-item key="app">新建应用</a-menu-item>
+                    </a-menu>
+                  </template>
+                </a-dropdown>
                 <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                   <span class="lp-treeAction"><MoreOutlined style="font-size: 12px" /></span>
                   <template #overlay>
@@ -193,14 +194,15 @@
                 </span>
                 <template v-if="renamingPath !== String(node.key)">
                   <span v-if="node.type !== 'root'" class="lp-treeActions" @click.stop>
-                    <span
-                      v-if="node.type !== 'app'"
-                      class="lp-treeAction"
-                      title="新建子文件夹"
-                      @click="createFolderInline(String(node.key))"
-                    >
-                      <PlusOutlined style="font-size: 11px" />
-                    </span>
+                    <a-dropdown v-if="node.type !== 'app'" trigger="click" placement="bottomLeft" :overlay-style="{ zIndex: 2100 }">
+                      <span class="lp-treeAction" title="新建"><PlusOutlined style="font-size: 11px" /></span>
+                      <template #overlay>
+                        <a-menu @click="(info) => onPlusMenu(info, node)">
+                          <a-menu-item key="folder">新建文件夹</a-menu-item>
+                          <a-menu-item key="app">新建应用</a-menu-item>
+                        </a-menu>
+                      </template>
+                    </a-dropdown>
                     <a-dropdown trigger="click" placement="bottomRight" :overlay-style="{ zIndex: 2100 }">
                       <span class="lp-treeAction"><MoreOutlined :style="{ fontSize: '12px' }" /></span>
                       <template #overlay>
@@ -217,7 +219,7 @@
                             重命名
                           </a-menu-item>
                           <a-menu-item key="move">
-                            <template #icon><FolderOpenOutlined :style="{ fontSize: '16px' }" /></template>
+                            <template #icon><FolderOpenOutlined style="font-size: 16px" /></template>
                             移动到
                           </a-menu-item>
                           <a-menu-item key="delete" danger>
@@ -759,6 +761,7 @@ const roles = ref<string[]>([]);
 const databases = ref<string[]>([]);
 
 const selectedFolder = ref('all');
+const selectedAppKey = ref<string | null>(null);
 const expandedKeys = ref<(string | number)[]>(['all']);
 const renamingPath = ref<string | null>(null);
 const renameText = ref('');
@@ -788,7 +791,9 @@ const tableSize = computed(() =>
 );
 const searchMode = computed(() => treeKeyword.value.trim().length > 0);
 /** 重命名时把选中态落到当前行，便于看清正在编辑哪一行 */
-const treeSelectedKeys = computed(() => (renamingPath.value ? [renamingPath.value] : [selectedFolder.value]));
+const treeSelectedKeys = computed(() =>
+  renamingPath.value ? [renamingPath.value] : selectedAppKey.value ? [selectedAppKey.value] : [selectedFolder.value],
+);
 const sortedRows = computed(() => {
   const list = [...rows.value];
   if (sortMode.value === 'created') return list.sort((a, b) => byText(b.createdAt, a.createdAt));
@@ -924,6 +929,7 @@ const meta = computed(() =>
 );
 
 const selectFolder = (path: string) => {
+  selectedAppKey.value = null;
   selectedFolder.value = path;
   page.value = 1;
   editing.value = null;
@@ -1102,6 +1108,22 @@ const submitMove = async () => {
   message.success('文件夹已移动');
 };
 
+/** 「+」下拉：新建文件夹或新建应用 */
+const onPlusMenu = (info: any, node: any) => {
+  info?.domEvent?.stopPropagation?.();
+  const key = String(node?.key ?? '');
+  if (info.key === 'folder') {
+    createFolderInline(key);
+    return;
+  }
+  if (searchMode.value) {
+    treeKeyword.value = '';
+    treeSearch.value = '';
+  }
+  selectFolder(key);
+  nextTick(() => openCreate());
+};
+
 const onFolderMenu = (info: any, path: string) => {
   info?.domEvent?.stopPropagation?.();
   if (info?.key === 'rename') {
@@ -1212,6 +1234,7 @@ const openDetail = async (record: AppItem) => {
   isNew.value = false;
   previewHtml.value = '';
   detailApp.value = record;
+  selectedAppKey.value = `app:${record.id}`;
   try {
     detailApp.value = await appApi.get(record.id);
   } catch (error) {
@@ -1221,6 +1244,7 @@ const openDetail = async (record: AppItem) => {
 
 const closeDetail = () => {
   detailApp.value = null;
+  selectedAppKey.value = null;
   detailPreviewOpen.value = false;
   previewHtml.value = '';
 };
@@ -1686,6 +1710,7 @@ onUnmounted(() => unbindRenameOutside());
 const onTreeSelect = (_keys: (string | number)[], info: any) => {
   const node = info?.node?.dataRef ?? info?.node ?? {};
   if (node.type === 'app' && node.appId) {
+    selectedAppKey.value = String(node.key ?? `app:${node.appId}`);
     const app = allApps.value.find((item) => item.id === node.appId);
     if (app) openDetail(app);
     return;
@@ -1697,6 +1722,7 @@ const onTreeSelect = (_keys: (string | number)[], info: any) => {
 /** 点击扁平搜索结果 —— 应用打开详情，文件夹清空搜索后进入 */
 const onSearchResultClick = (item: any) => {
   if (item.type === 'app') {
+    selectedAppKey.value = String(item.key ?? `app:${item.appId}`);
     const app = allApps.value.find((row) => row.id === item.appId);
     if (app) openDetail(app);
     return;
