@@ -474,13 +474,13 @@
   background: var(--lp-bg-container);
 }
 
-/* spec156：左栏收起/展开按钮，落在左栏右边界与顶线的交界处 */
+/* spec156：左栏收起/展开按钮，贴着左栏右边界的顶端，避免被 .lp-body 的 overflow 裁掉 */
 .lp-leftCollapse {
   position: absolute;
   top: 0;
   left: 270px;
-  transform: translate(-50%, -50%);
-  z-index: 8;
+  transform: translate(-50%, 0);
+  z-index: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -509,7 +509,7 @@
 
 .lp-resource.is-left-collapsed .lp-leftCollapse {
   left: 0;
-  transform: translate(0, -50%);
+  transform: translate(0, 0);
 }
 
 .lp-leftBtns {
