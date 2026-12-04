@@ -293,10 +293,11 @@
             <div class="lp-resTitleRow">
               <span class="lp-resTitle">
                 <AppstoreOutlined :style="{ color: '#247fff', fontSize: '16px' }" />
-                {{ detailApp.name }}
+                <span class="lp-resTitleText">{{ detailApp.name }}</span>
               </span>
             </div>
             <div class="lp-rightHeaderRight">
+              <a-button @click="enterAppPreview">内容预览</a-button>
               <a-button v-if="detailApp.status === 'published'" @click="unpublishFromDetail">取消发布</a-button>
               <a-button v-else type="primary" @click="publishFromDetail">发布</a-button>
               <a-button
@@ -310,6 +311,11 @@
             </div>
           </div>
           <div class="lp-detailBody">
+            <!-- spec158：发布后只在最上面提示一条成功信息，不再展示外部链接与参数表 -->
+            <div v-if="detailApp.status === 'published'" class="lp-publishSuccess">
+              <CheckCircleFilled class="lp-publishSuccessIcon" />
+              <span>应用已发布，请使用最新ApiKey访问应用</span>
+            </div>
             <div class="lp-detailGrid">
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">应用名称</span>
@@ -374,34 +380,6 @@
                 <span class="lp-detailLabel">描述</span>
                 <span class="lp-detailValue">{{ detailApp.description || '-' }}</span>
               </div>
-            </div>
-            <!-- spec151：原「详情」弹窗内容改为同页展示 -->
-            <div class="lp-publishPanel">
-              <div class="lp-publishPanelField">
-                <span class="lp-detailLabel">外部链接</span>
-                <div class="lp-detailValue lp-publishPanelValue">
-                  <div class="lp-publishPrefixInput">
-                    <span class="lp-publishPrefixText" :title="detailPublishPrefix">
-                      {{ detailPublishPrefix || '未发布' }}
-                    </span>
-                    <CopyOutlined
-                      class="lp-copyIcon"
-                      :class="{ 'is-disabled': !detailPublishPrefix }"
-                      @click="copyParamText(detailPublishPrefix)"
-                    />
-                  </div>
-                  <a class="lp-link lp-publishPanelLink" @click="enterAppPreview">内容预览</a>
-                </div>
-              </div>
-              <a-table
-                class="lp-table lp-publishParamTable"
-                size="middle"
-                bordered
-                row-key="key"
-                :pagination="false"
-                :columns="publishParamColumns"
-                :data-source="publishParamRows"
-              />
             </div>
           </div>
           </template>
@@ -693,6 +671,7 @@ import { Input, Modal, Select, Tag, Tooltip, message } from 'ant-design-vue';
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
+  CheckCircleFilled,
   CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
@@ -914,45 +893,6 @@ const detailPublishUrl = computed(() => {
 });
 
 /** spec147：发布详情弹窗——外部链接 + 接收参数表（写死，仅接收参数与 ApiKey 可复制） */
-const publishParamRows = computed(() => [
-  { key: 'UserName', mode: '动态值', value: '系统用户名', copyValue: false },
-  { key: 'Name', mode: '动态值', value: '系统姓名', copyValue: false },
-  { key: 'Department', mode: '动态值', value: '系统部门', copyValue: false },
-  { key: 'Role', mode: '动态值', value: '系统角色', copyValue: false },
-  { key: 'ApiKey', mode: '固定值', value: detailApp.value?.apiKey || '发布后生成', copyValue: true },
-]);
-
-const publishParamColumns = [
-  {
-    title: '接收参数',
-    dataIndex: 'key',
-    width: 150,
-    customRender: ({ text }: any) =>
-      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
-        h('span', String(text)),
-        h(CopyOutlined, {
-          style: 'color: #0070f3; cursor: pointer',
-          onClick: () => copyParamText(String(text)),
-        }),
-      ]),
-  },
-  { title: '传参方式', dataIndex: 'mode', width: 110 },
-  {
-    title: '传递值',
-    dataIndex: 'value',
-    customRender: ({ text, record }: any) =>
-      record.copyValue
-        ? h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
-            h('span', String(text)),
-            h(CopyOutlined, {
-              style: 'color: #0070f3; cursor: pointer',
-              onClick: () => copyParamText(String(text)),
-            }),
-          ])
-        : h('span', String(text)),
-  },
-];
-
 const refreshDetailPreview = () => {
   if (detailApp.value) refreshPreview(detailApp.value);
 };
@@ -977,18 +917,6 @@ const togglePreviewFullscreen = () => {
 const onPreviewFullscreenKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && previewFullscreen.value) {
     previewFullscreen.value = false;
-  }
-};
-
-/** spec152：内容预览右键入口已移除，统一由「内容预览」进入内嵌预览 */
-
-const copyParamText = async (text?: string) => {
-  if (!text) return;
-  try {
-    await navigator.clipboard.writeText(text);
-    message.success('已复制');
-  } catch {
-    message.info(text);
   }
 };
 
@@ -1622,38 +1550,19 @@ const publish = async (record: AppItem) => {
   try {
     const result = await appApi.publish(target.id);
     if (editing.value && editing.value.id === result.id) editing.value = result;
-    message.success('应用已发布');
     refresh();
-    showApiKey(result);
+    showPublishSuccess();
   } catch (error) {
     message.error(`发布失败：${(error as Error).message}`);
   }
 };
 
-/** 发布成功后弹窗展示 ApiKey，客户端请求应用必须在请求头带上该值。 */
-const showApiKey = (app: AppItem) => {
-  if (!app.apiKey) return;
+/** 发布成功只展示一条成功提示，不再放外部链接和参数表；ApiKey 在详情页查看。 */
+const showPublishSuccess = () => {
   Modal.success({
-    title: '应用已发布，请保存 ApiKey',
-    width: 500,
-    content: () =>
-      h('div', { style: 'line-height: 24px; margin-top: 8px' }, [
-        h('div', '请求该应用时必须在请求头携带：'),
-        h(
-          'div',
-          {
-            style:
-              'margin: 10px 0; padding: 8px 10px; background: #f5f7fa; border-radius: 6px; font-family: monospace; word-break: break-all',
-          },
-          `ApiKey: ${app.apiKey}`,
-        ),
-        h(
-          'div',
-          { style: 'color: rgba(26,26,26,.6)' },
-          '已发布应用不能修改代码，需先下线；重新发布后会刷新为该应用的 ApiKey。',
-        ),
-      ]),
-    okText: '我已保存',
+    title: '应用已发布，请使用最新ApiKey访问应用',
+    width: 420,
+    okText: '知道了',
   });
 };
 
@@ -2023,43 +1932,23 @@ const moveFolderOptions = computed(() => {
   color: rgba(26, 26, 26, 0.3);
 }
 
-/* spec153：外部链接沿用只读框外观；复制图标紧跟在值后面，而不是框的最右边 */
-.lp-publishPrefixInput {
-  flex: 1 1 auto;
-  min-width: 0;
+/* spec158：发布成功只在详情最上方提示一条绿色信息 */
+.lp-publishSuccess {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 11px;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  background: #fff;
-  font-size: 14px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid #b7eb8f;
+  border-radius: 8px;
+  background: #f6ffed;
   color: rgba(26, 26, 26, 0.88);
-  cursor: default;
-  user-select: none;
-  -webkit-user-select: none;
+  font-size: 13px;
 }
 
-.lp-publishPrefixText {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* 复制图标与接收参数列一致 */
-.lp-copyIcon {
-  flex: none;
-  color: #0070f3;
-  cursor: pointer;
-}
-
-.lp-copyIcon.is-disabled {
-  color: rgba(26, 26, 26, 0.25);
-  cursor: not-allowed;
+.lp-publishSuccessIcon {
+  color: #52c41a;
+  font-size: 16px;
 }
 
 /* spec153：预览铺满右窗口、不缩放，页面自身可上下滚动，只留悬浮返回/全屏 */
@@ -2186,38 +2075,5 @@ const moveFolderOptions = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-/* spec151：对外地址下方同页展示的外部链接 + 接收参数表 */
-.lp-publishPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px dashed #e5e6eb;
-}
-
-.lp-publishPanelField {
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #fff;
-}
-
-.lp-publishPanelValue {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-}
-
-/* spec152：复制图标紧跟链接值，内容预览单独靠右 */
-.lp-publishPanelLink {
-  flex-shrink: 0;
-  margin-left: 8px;
 }
 </style>
