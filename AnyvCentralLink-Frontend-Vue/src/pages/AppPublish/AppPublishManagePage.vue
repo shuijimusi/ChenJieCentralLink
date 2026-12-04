@@ -244,22 +244,22 @@
 
       <div class="lp-resourceRight">
         <template v-if="detailApp">
-          <!-- spec151：应用预览整页嵌入右侧窗口（替代右页面，不是弹窗） -->
+          <!-- spec153：应用预览铺满右窗口，只保留悬浮的返回/全屏，页面可上下滚动 -->
           <div
             v-if="previewMode"
-            ref="previewSectionRef"
             class="lp-previewPage"
             :class="{ 'is-fullscreen': previewFullscreen }"
           >
-            <div class="lp-previewToolbar">
-              <a-button type="text" @click="exitAppPreview">
+            <div class="lp-previewHotzone is-left">
+              <span class="lp-previewHint"><LeftOutlined /></span>
+              <a-button type="text" class="lp-previewFloatBtn" @click="exitAppPreview">
                 <template #icon><ArrowLeftOutlined /></template>
                 返回
               </a-button>
-              <span class="lp-previewTitle">{{ detailApp.name }}</span>
-              <div style="flex: 1" />
-              <a-button size="small" :loading="previewing" @click="refreshDetailPreview">刷新</a-button>
-              <a-button size="small" @click="togglePreviewFullscreen">
+            </div>
+            <div class="lp-previewHotzone is-right">
+              <span class="lp-previewHint"><RightOutlined /></span>
+              <a-button type="text" class="lp-previewFloatBtn" @click="togglePreviewFullscreen">
                 <template #icon>
                   <FullscreenExitOutlined v-if="previewFullscreen" />
                   <FullscreenOutlined v-else />
@@ -267,19 +267,15 @@
                 {{ previewFullscreen ? '退出全屏' : '全屏' }}
               </a-button>
             </div>
-            <div ref="previewBoxRef" class="lp-appPreviewBox">
-              <div class="lp-appPreviewStage" :style="{ transform: `scale(${previewScale})` }">
-                <iframe
-                  v-if="previewHtml"
-                  title="应用预览"
-                  :srcdoc="previewHtml"
-                  sandbox="allow-scripts allow-same-origin allow-forms"
-                  class="lp-appPreviewFrame"
-                />
-                <div v-else class="lp-appPreviewEmpty">
-                  <a-empty :description="previewing ? '正在渲染…' : '暂无页面内容'" />
-                </div>
-              </div>
+            <iframe
+              v-if="previewHtml"
+              title="应用预览"
+              :srcdoc="previewHtml"
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              class="lp-appPreviewFrame"
+            />
+            <div v-else class="lp-appPreviewEmpty">
+              <a-empty :description="previewing ? '正在渲染…' : '暂无页面内容'" />
             </div>
           </div>
           <template v-else>
@@ -383,17 +379,16 @@
               <div class="lp-publishPanelField">
                 <span class="lp-detailLabel">外部链接</span>
                 <div class="lp-detailValue lp-publishPanelValue">
-                  <a-input
-                    class="lp-publishPrefixInput"
-                    readonly
-                    tabindex="-1"
-                    :value="detailPublishPrefix || '未发布'"
-                  />
-                  <CopyOutlined
-                    class="lp-copyIcon"
-                    :class="{ 'is-disabled': !detailPublishPrefix }"
-                    @click="copyParamText(detailPublishPrefix)"
-                  />
+                  <div class="lp-publishPrefixInput">
+                    <span class="lp-publishPrefixText" :title="detailPublishPrefix">
+                      {{ detailPublishPrefix || '未发布' }}
+                    </span>
+                    <CopyOutlined
+                      class="lp-copyIcon"
+                      :class="{ 'is-disabled': !detailPublishPrefix }"
+                      @click="copyParamText(detailPublishPrefix)"
+                    />
+                  </div>
                   <a class="lp-link lp-publishPanelLink" @click="enterAppPreview">内容预览</a>
                 </div>
               </div>
@@ -711,10 +706,12 @@ import {
   FullscreenExitOutlined,
   FullscreenOutlined,
   HomeFilled,
+  LeftOutlined,
   LockOutlined,
   MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RightOutlined,
   SaveOutlined,
   SearchOutlined,
 } from '@ant-design/icons-vue';
@@ -865,14 +862,9 @@ const moveKeyword = ref('');
 
 const editing = ref<AppItem | null>(null);
 const detailApp = ref<AppItem | null>(null);
-/** spec151：预览整页替代右侧窗口 */
+/** spec153：预览铺满右侧窗口，仅保留悬浮返回/全屏 */
 const previewMode = ref(false);
 const previewFullscreen = ref(false);
-const previewScale = ref(1);
-const previewBoxRef = ref<HTMLElement | null>(null);
-const previewSectionRef = ref<HTMLElement | null>(null);
-const PREVIEW_WIDTH = 1440;
-const PREVIEW_HEIGHT = 900;
 const isNew = ref(false);
 const saving = ref(false);
 const previewHtml = ref('');
@@ -959,56 +951,30 @@ const publishParamColumns = [
   },
 ];
 
-/** 预览按 1440×900 设计稿等比缩放，保证整页刚好落在右侧面板里 */
-const computePreviewScale = () => {
-  const box = previewBoxRef.value;
-  if (!box) return;
-  const width = box.clientWidth;
-  const height = box.clientHeight;
-  if (!width || !height) return;
-  previewScale.value = Math.min(width / PREVIEW_WIDTH, height / PREVIEW_HEIGHT);
-};
-
-let previewObserver: ResizeObserver | null = null;
-const bindPreviewObserver = () => {
-  previewObserver?.disconnect();
-  nextTick(() => {
-    if (!previewBoxRef.value) return;
-    computePreviewScale();
-    previewObserver = new ResizeObserver(() => computePreviewScale());
-    previewObserver.observe(previewBoxRef.value);
-  });
-};
-
 const refreshDetailPreview = () => {
   if (detailApp.value) refreshPreview(detailApp.value);
 };
 
-/** spec151：进入/退出整页预览（预览替代右侧详情，可全屏操作） */
+/** spec153：预览替代右侧窗口，不缩放、铺满，可上下滚动；全屏用固定浮层 */
 const enterAppPreview = () => {
   if (!detailApp.value) return;
   previewMode.value = true;
   if (!previewHtml.value) refreshDetailPreview();
-  bindPreviewObserver();
 };
 
 const exitAppPreview = () => {
   previewMode.value = false;
   previewFullscreen.value = false;
-  previewObserver?.disconnect();
 };
 
 /** 全屏用固定定位浮层实现：浏览器内核/内嵌 webview 里 requestFullscreen 可能被拦截，浮层更稳 */
 const togglePreviewFullscreen = () => {
-  if (!previewSectionRef.value) return;
   previewFullscreen.value = !previewFullscreen.value;
-  window.setTimeout(computePreviewScale, 80);
 };
 
 const onPreviewFullscreenKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && previewFullscreen.value) {
     previewFullscreen.value = false;
-    window.setTimeout(computePreviewScale, 80);
   }
 };
 
@@ -1474,7 +1440,6 @@ const openDetail = async (record: AppItem) => {
     message.error(`加载应用详情失败：${(error as Error).message}`);
   }
   refreshPreview(detailApp.value || record);
-  bindPreviewObserver();
 };
 
 const closeDetail = () => {
@@ -1483,7 +1448,6 @@ const closeDetail = () => {
   previewMode.value = false;
   previewFullscreen.value = false;
   previewHtml.value = '';
-  previewObserver?.disconnect();
 };
 
 /** spec147：已发布应用不可编辑，点击只提示，不离开详情页 */
@@ -1943,7 +1907,6 @@ watch(treeData, () => {
 onUnmounted(() => {
   unbindRenameOutside();
   document.removeEventListener('keydown', onPreviewFullscreenKeydown);
-  previewObserver?.disconnect();
 });
 
 const onTreeSelect = (_keys: (string | number)[], info: any) => {
@@ -2058,13 +2021,31 @@ const moveFolderOptions = computed(() => {
   color: rgba(26, 26, 26, 0.3);
 }
 
-/* spec152：外部链接保持原只读输入框外观，但不可聚焦、不可选中 */
+/* spec153：外部链接沿用只读框外观；复制图标紧跟在值后面，而不是框的最右边 */
 .lp-publishPrefixInput {
   flex: 1 1 auto;
   min-width: 0;
-  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
+  color: rgba(26, 26, 26, 0.88);
+  cursor: default;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.lp-publishPrefixText {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 复制图标与接收参数列一致 */
@@ -2079,40 +2060,108 @@ const moveFolderOptions = computed(() => {
   cursor: not-allowed;
 }
 
-/* spec151：应用预览整页嵌入右侧窗口 */
+/* spec153：预览铺满右窗口、不缩放，页面自身可上下滚动，只留悬浮返回/全屏 */
 .lp-previewPage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
-  flex-direction: column;
-  padding: 8px 16px 16px;
-}
-
-.lp-previewToolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-bottom: 8px;
-  flex-shrink: 0;
-}
-
-.lp-previewTitle {
-  font-size: 14px;
-  font-weight: 600;
-  color: rgba(26, 26, 26, 0.88);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lp-appPreviewBox {
-  position: relative;
-  flex: 1;
-  min-height: 240px;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
   overflow: hidden;
   background: #fff;
+}
+
+/* 左上/右上热区：鼠标靠近才从两侧滑出按钮，平时只留角落的蓝色小提示 */
+.lp-previewHotzone {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  width: 148px;
+  height: 72px;
+  padding-top: 10px;
+  overflow: hidden;
+}
+
+.lp-previewHotzone.is-left {
+  left: 0;
+  justify-content: flex-start;
+  padding-left: 10px;
+}
+
+.lp-previewHotzone.is-right {
+  right: 0;
+  justify-content: flex-end;
+  padding-right: 10px;
+}
+
+/* 左右边缘的蓝色小卡片：贴着边、带方向箭头，提示这里有可滑出的按钮 */
+.lp-previewHint {
+  position: absolute;
+  top: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 30px;
+  border: 1px solid #0070f3;
+  background: #0070f3;
+  box-shadow: 0 2px 8px rgba(0, 112, 243, 0.35);
+  color: #fff;
+  font-size: 12px;
+  opacity: 0.8;
+  transition: opacity 0.25s ease;
+}
+
+.lp-previewHotzone.is-left .lp-previewHint {
+  left: 0;
+  border-radius: 0 6px 6px 0;
+}
+
+.lp-previewHotzone.is-right .lp-previewHint {
+  right: 0;
+  border-radius: 6px 0 0 6px;
+}
+
+.lp-previewHotzone:hover .lp-previewHint {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 蓝色按钮从左边/右边滑出，离开时反向滑回，避免突然出现/消失 */
+.lp-previewPage .lp-previewFloatBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #0070f3;
+  border-radius: 6px;
+  background: #0070f3;
+  box-shadow: 0 2px 8px rgba(0, 112, 243, 0.35);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.3s ease;
+}
+
+.lp-previewPage .lp-previewHotzone .lp-previewFloatBtn:hover {
+  background: #0060d3;
+  border-color: #0060d3;
+  color: #fff;
+}
+
+.lp-previewHotzone.is-left .lp-previewFloatBtn {
+  transform: translateX(-120%);
+}
+
+.lp-previewHotzone.is-right .lp-previewFloatBtn {
+  transform: translateX(120%);
+}
+
+.lp-previewHotzone:hover .lp-previewFloatBtn,
+.lp-previewHotzone:focus-within .lp-previewFloatBtn {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
 }
 
 /* 全屏浮层：不走浏览器 Fullscreen API，避免被内嵌 webview 拦截 */
@@ -2120,41 +2169,18 @@ const moveFolderOptions = computed(() => {
   position: fixed;
   inset: 0;
   z-index: 2200;
-  min-height: 0;
-  padding: 12px 24px 20px;
-  background: #fff;
-}
-
-.lp-previewPage.is-fullscreen .lp-appPreviewBox {
-  min-height: 0;
-}
-
-.lp-appPreviewStage {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: 1440px;
-  height: 900px;
-  margin-left: -720px;
-  transform-origin: top center;
-  background: #fff;
 }
 
 .lp-appPreviewFrame {
-  display: block;
-  width: 1440px;
-  height: 900px;
+  flex: 1;
+  width: 100%;
+  height: 100%;
   border: 0;
   background: #fff;
-  /* spec152：内嵌预览只读，禁止在预览页里操作 */
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
 .lp-appPreviewEmpty {
-  width: 100%;
-  height: 100%;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
