@@ -940,7 +940,6 @@
   gap: 16px;
   padding: 3px 24px 20px;
   flex-shrink: 0;
-  flex-wrap: wrap;
 }
 
 .lp-rightHeaderRight {
@@ -971,18 +970,9 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  max-width: 100%;
   font-size: 16px;
   font-weight: 600;
   color: var(--lp-text);
-}
-
-.lp-resTitleText {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .lp-resTitle .lp-homeIcon {

@@ -1,9 +1,14 @@
 package com.anyvcentrallink.server.web;
 
+import com.anyvcentrallink.server.entity.CustomTableEntity;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
 import com.anyvcentrallink.server.entity.DataSourceTableEntity;
 import com.anyvcentrallink.server.entity.SyncJobEntity;
+import com.anyvcentrallink.server.repository.CustomTableRepository;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
 import com.anyvcentrallink.server.repository.DataSourceTableRepository;
 import com.anyvcentrallink.server.repository.SyncJobRepository;
+import com.anyvcentrallink.server.service.CustomTableService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -15,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -26,6 +32,8 @@ public class SyncLogController {
 
     private final SyncJobRepository jobRepository;
     private final DataSourceTableRepository tableRepository;
+    private final DataConnectionRepository connectionRepository;
+    private final CustomTableRepository customTableRepository;
 
     @GetMapping
     public List<Map<String, Object>> list(@RequestParam(required = false) String tableId,
@@ -40,16 +48,33 @@ public class SyncLogController {
                 .findAllById(jobs.stream().map(SyncJobEntity::getTableId).distinct().toList())
                 .stream()
                 .collect(Collectors.toMap(DataSourceTableEntity::getId, Function.identity(), (a, b) -> a));
+        Map<String, DataConnectionEntity> connections = connectionRepository.findAll().stream()
+                .collect(Collectors.toMap(DataConnectionEntity::getId, Function.identity(), (a, b) -> a));
+        Set<String> liveConnections = connections.keySet();
+        Set<String> liveCustomIds = customTableRepository.findAll().stream()
+                .map(CustomTableEntity::getId).collect(Collectors.toSet());
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> result = new ArrayList<>();
         int max = Math.max(1, Math.min(limit, 1000));
         for (SyncJobEntity job : jobs) {
             DataSourceTableEntity table = tables.get(job.getTableId());
-            String display = table == null ? "" : (table.getDisplayName() == null || table.getDisplayName().isBlank()
-                    ? table.getTableName() : table.getDisplayName());
-            String raw = table == null ? "" : table.getTableName();
-            String connection = table == null ? "" : table.getConnectionName();
-            String database = table == null ? "" : table.getDatabaseName();
+            // 日志随数据源/自建数据同步：连接、源表或自建表已删除的流水不再展示。
+            if (table == null) {
+                continue;
+            }
+            boolean selfTable = CustomTableService.SELF_CONNECTION_ID.equals(table.getConnectionId());
+            String customId = table.getId().startsWith("ds_") ? table.getId().substring(3) : table.getId();
+            if (selfTable ? !liveCustomIds.contains(customId) : !liveConnections.contains(table.getConnectionId())) {
+                continue;
+            }
+            DataConnectionEntity liveConnection = connections.get(table.getConnectionId());
+            String display = table.getDisplayName() == null || table.getDisplayName().isBlank()
+                    ? table.getTableName() : table.getDisplayName();
+            String raw = table.getTableName();
+            String connection = liveConnection != null && liveConnection.getName() != null
+                    && !liveConnection.getName().isBlank()
+                    ? liveConnection.getName() : table.getConnectionName();
+            String database = table.getDatabaseName();
             String message = job.getMessage() == null ? "" : job.getMessage();
             if (status != null && !status.isBlank() && !"all".equalsIgnoreCase(status)
                     && !status.equalsIgnoreCase(job.getStatus())) {
@@ -79,6 +104,9 @@ public class SyncLogController {
             item.put("displayName", display);
             item.put("connectionName", connection);
             item.put("databaseName", database);
+            item.put("folder", table.getFolder() == null ? "" : table.getFolder());
+            item.put("tableKind", selfTable ? "custom" : "source");
+            item.put("customTableId", customId);
             result.add(item);
             if (result.size() >= max) {
                 break;

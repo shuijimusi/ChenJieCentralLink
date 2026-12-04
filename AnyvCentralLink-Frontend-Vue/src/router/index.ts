@@ -21,7 +21,6 @@ const LoginLogsPage = () => import('../pages/Settings/LoginLogsPage.vue');
 const AuditLogsPage = () => import('../pages/Settings/AuditLogsPage.vue');
 const OnlineUsersPage = () => import('../pages/Settings/OnlineUsersPage.vue');
 const RecycleBinPage = () => import('../pages/Settings/RecycleBinPage.vue');
-const RunsPage = () => import('../pages/Smds/RunsPage.vue');
 const UsersPage = () => import('../pages/Settings/UsersPage.vue');
 const PermissionsPage = () => import('../pages/Settings/PermissionsPage.vue');
 const OrganizationPage = () => import('../pages/Settings/OrganizationPage.vue');
@@ -58,8 +57,9 @@ const page = () => MigratingPage;
 const redirects: [string, string][] = [
   ['/dataspace', '/dataspace/data-center/enterprise-data'],
   ['/dataspace/enterprise-data', '/dataspace/data-center/enterprise-data'],
-  ['/dataspace/smds-lite', '/dataspace/smds-lite/runs'],
-  ['/dataspace/runs', '/dataspace/smds-lite/runs'],
+  ['/dataspace/smds-lite', '/dataspace/data-center/sync-logs'],
+  ['/dataspace/runs', '/dataspace/data-center/sync-logs'],
+  ['/dataspace/smds-lite/runs', '/dataspace/data-center/sync-logs'],
   ['/settings', '/settings/overview'],
   ['/settings/users/authorized', '/settings/users'],
   ['/settings/users/departments', '/settings/users'],
@@ -111,7 +111,6 @@ const children: RouteRecordRaw[] = [
   { path: 'dataspace/data-center/source-data', component: SourceDataPage },
   { path: 'dataspace/data-center/custom-data', component: CustomDataPage },
   { path: 'dataspace/data-center/sync-logs', component: SyncLogPage },
-  { path: 'dataspace/smds-lite/runs', component: RunsPage },
 
   { path: 'settings/overview', component: OverviewPage },
   { path: 'settings/users', component: UsersPage },

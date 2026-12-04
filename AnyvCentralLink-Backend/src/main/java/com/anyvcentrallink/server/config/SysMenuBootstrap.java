@@ -38,8 +38,7 @@ public class SysMenuBootstrap implements ApplicationRunner {
         add(menus, dataCenter, "企业数据", "C", "/dataspace/data-center/enterprise-data", "TableOutlined", 1);
         add(menus, dataCenter, "数据源数据", "C", "/dataspace/data-center/source-data", "DatabaseOutlined", 2);
         add(menus, dataCenter, "自建数据", "C", "/dataspace/data-center/custom-data", "DatabaseOutlined", 3);
-        int governance = add(menus, dataSpace, "数据治理", "M", "", "SwapOutlined", 2);
-        add(menus, governance, "执行日志", "C", "/dataspace/smds-lite/runs", "FileTextOutlined", 1);
+        add(menus, dataCenter, "同步增量日志", "C", "/dataspace/data-center/sync-logs", "FileTextOutlined", 4);
 
         int appManage = add(menus, 0, "应用管理", "M", "/app-publish", "CloudUploadOutlined", 1);
         int appGroup = add(menus, appManage, "应用管理", "M", "", "AppstoreOutlined", 1);
@@ -101,10 +100,10 @@ public class SysMenuBootstrap implements ApplicationRunner {
         ensureConnectNav();
         SysMenuEntity dataSpace = repo.findFirstByPath("/dataspace").orElse(null);
         if (dataSpace != null) {
-            SysMenuEntity governance = findGroup("数据治理", dataSpace.getMenuId());
-            if (governance != null) {
-                ensurePlacedLeaf(governance.getMenuId(), "同步增量日志",
-                        "/dataspace/data-center/sync-logs", "FileTextOutlined", 2);
+            SysMenuEntity dataCenter = findGroup("数据中心", dataSpace.getMenuId());
+            if (dataCenter != null) {
+                ensurePlacedLeaf(dataCenter.getMenuId(), "同步增量日志",
+                        "/dataspace/data-center/sync-logs", "FileTextOutlined", 4);
             }
         }
         SysMenuEntity settings = findGroup("系统管理", 0);
@@ -264,12 +263,13 @@ public class SysMenuBootstrap implements ApplicationRunner {
     /** 部门管理、岗位管理已并入用户管理页签；角色权限已并入用户管理/角色管理，删除独立菜单避免重复入口。 */
     private void removeDeprecatedMenus() {
         List.of("/settings/departments", "/settings/posts", "/settings/grants",
+                "/dataspace/smds-lite/runs",
                 // spec86：技能编排、版本与打包、薪资规则、AI 资产、门户与发布 整组下线
                 "/mcp-connect/skills", "/mcp-connect/bundles", "/mcp-connect/salary-rules",
                 "/settings/ai-models", "/settings/skills", "/settings/connectors", "/settings/digital-employees",
                 "/settings/portal-manage", "/settings/publish").forEach(path ->
                 repo.findFirstByPath(path).ifPresent(menu -> repo.deleteById(menu.getMenuId())));
-        List.of("企业门户", "AI资产", "门户与发布", "第三方连接", "消息与机器人").forEach(this::removeMenuGroup);
+        List.of("企业门户", "AI资产", "门户与发布", "第三方连接", "消息与机器人", "数据治理").forEach(this::removeMenuGroup);
     }
 
     /** 连同子菜单一起删除分组（忽略名称中的空格差异）。 */

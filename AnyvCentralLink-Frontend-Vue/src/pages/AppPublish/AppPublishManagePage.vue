@@ -293,11 +293,10 @@
             <div class="lp-resTitleRow">
               <span class="lp-resTitle">
                 <AppstoreOutlined :style="{ color: '#247fff', fontSize: '16px' }" />
-                <span class="lp-resTitleText">{{ detailApp.name }}</span>
+                {{ detailApp.name }}
               </span>
             </div>
             <div class="lp-rightHeaderRight">
-              <a-button @click="enterAppPreview">内容预览</a-button>
               <a-button v-if="detailApp.status === 'published'" @click="unpublishFromDetail">取消发布</a-button>
               <a-button v-else type="primary" @click="publishFromDetail">发布</a-button>
               <a-button
@@ -311,11 +310,6 @@
             </div>
           </div>
           <div class="lp-detailBody">
-            <!-- spec158：发布后只在最上面提示一条成功信息，不再展示外部链接与参数表 -->
-            <div v-if="detailApp.status === 'published'" class="lp-publishSuccess">
-              <CheckCircleFilled class="lp-publishSuccessIcon" />
-              <span>应用已发布，请使用最新ApiKey访问应用</span>
-            </div>
             <div class="lp-detailGrid">
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">应用名称</span>
@@ -380,6 +374,34 @@
                 <span class="lp-detailLabel">描述</span>
                 <span class="lp-detailValue">{{ detailApp.description || '-' }}</span>
               </div>
+            </div>
+            <!-- spec151：原「详情」弹窗内容改为同页展示 -->
+            <div class="lp-publishPanel">
+              <div class="lp-publishPanelField">
+                <span class="lp-detailLabel">外部链接</span>
+                <div class="lp-detailValue lp-publishPanelValue">
+                  <div class="lp-publishPrefixInput">
+                    <span class="lp-publishPrefixText" :title="detailPublishPrefix">
+                      {{ detailPublishPrefix || '未发布' }}
+                    </span>
+                    <CopyOutlined
+                      class="lp-copyIcon"
+                      :class="{ 'is-disabled': !detailPublishPrefix }"
+                      @click="copyParamText(detailPublishPrefix)"
+                    />
+                  </div>
+                  <a class="lp-link lp-publishPanelLink" @click="enterAppPreview">内容预览</a>
+                </div>
+              </div>
+              <a-table
+                class="lp-table lp-publishParamTable"
+                size="middle"
+                bordered
+                row-key="key"
+                :pagination="false"
+                :columns="publishParamColumns"
+                :data-source="publishParamRows"
+              />
             </div>
           </div>
           </template>
@@ -667,11 +689,10 @@
 
 <script setup lang="ts">
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Input, Modal, Select, Tag, Tooltip, message } from 'ant-design-vue';
+import { Input, Modal, Select, Table, Tag, Tooltip, message } from 'ant-design-vue';
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
-  CheckCircleFilled,
   CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
@@ -875,24 +896,59 @@ const sortedRows = computed(() => {
 const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
 const permTableOptions = computed(() => permTables.value.map((item) => ({ label: item, value: item })));
 /** spec151：外部链接只到 /app-publish/app+应用ID；对外地址为完整 URL（含 ApiKey 占位） */
-const detailPublishPrefix = computed(() => {
-  const app = detailApp.value;
-  if (!app) return '';
-  return (
-    app.publishUrl?.split('?')[0] ||
-    `${window.location.origin}/app-publish/${app.id}`
-  );
-});
-const detailPublishUrl = computed(() => {
-  const app = detailApp.value;
-  if (!app || app.status !== 'published') return '';
-  return (
-    app.publishUrl ||
-    `${detailPublishPrefix.value}?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}&ApiKey={ApiKey}`
-  );
-});
+const publishPrefixOf = (app: AppItem) =>
+  app.publishUrl?.split('?')[0] || `${window.location.origin}/app-publish/${app.id}`;
+const publishUrlOf = (app: AppItem) =>
+  app.status !== 'published'
+    ? ''
+    : app.publishUrl ||
+      `${publishPrefixOf(app)}?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}&ApiKey={ApiKey}`;
+const detailPublishPrefix = computed(() => (detailApp.value ? publishPrefixOf(detailApp.value) : ''));
+const detailPublishUrl = computed(() => (detailApp.value ? publishUrlOf(detailApp.value) : ''));
 
 /** spec147：发布详情弹窗——外部链接 + 接收参数表（写死，仅接收参数与 ApiKey 可复制） */
+const publishParamRowsOf = (app: AppItem) => [
+  { key: 'UserName', mode: '动态值', value: '系统用户名', copyValue: false },
+  { key: 'Name', mode: '动态值', value: '系统姓名', copyValue: false },
+  { key: 'Department', mode: '动态值', value: '系统部门', copyValue: false },
+  { key: 'Role', mode: '动态值', value: '系统角色', copyValue: false },
+  { key: 'ApiKey', mode: '固定值', value: app.apiKey || '发布后生成', copyValue: true },
+];
+const publishParamRows = computed(() =>
+  detailApp.value ? publishParamRowsOf(detailApp.value) : publishParamRowsOf({} as AppItem),
+);
+
+const publishParamColumns = [
+  {
+    title: '接收参数',
+    dataIndex: 'key',
+    width: 150,
+    customRender: ({ text }: any) =>
+      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+        h('span', String(text)),
+        h(CopyOutlined, {
+          style: 'color: #0070f3; cursor: pointer',
+          onClick: () => copyParamText(String(text)),
+        }),
+      ]),
+  },
+  { title: '传参方式', dataIndex: 'mode', width: 110 },
+  {
+    title: '传递值',
+    dataIndex: 'value',
+    customRender: ({ text, record }: any) =>
+      record.copyValue
+        ? h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
+            h('span', String(text)),
+            h(CopyOutlined, {
+              style: 'color: #0070f3; cursor: pointer',
+              onClick: () => copyParamText(String(text)),
+            }),
+          ])
+        : h('span', String(text)),
+  },
+];
+
 const refreshDetailPreview = () => {
   if (detailApp.value) refreshPreview(detailApp.value);
 };
@@ -917,6 +973,18 @@ const togglePreviewFullscreen = () => {
 const onPreviewFullscreenKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape' && previewFullscreen.value) {
     previewFullscreen.value = false;
+  }
+};
+
+/** spec152：内容预览右键入口已移除，统一由「内容预览」进入内嵌预览 */
+
+const copyParamText = async (text?: string) => {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    message.success('已复制');
+  } catch {
+    message.info(text);
   }
 };
 
@@ -1550,19 +1618,71 @@ const publish = async (record: AppItem) => {
   try {
     const result = await appApi.publish(target.id);
     if (editing.value && editing.value.id === result.id) editing.value = result;
+    message.success('应用已发布');
     refresh();
-    showPublishSuccess();
+    showApiKey(result);
   } catch (error) {
     message.error(`发布失败：${(error as Error).message}`);
   }
 };
 
-/** 发布成功只展示一条成功提示，不再放外部链接和参数表；ApiKey 在详情页查看。 */
-const showPublishSuccess = () => {
-  Modal.success({
-    title: '应用已发布，请使用最新ApiKey访问应用',
-    width: 420,
-    okText: '知道了',
+/** spec158：发布成功弹窗——绿勾 + 最新 ApiKey 提示 + 访问链接与详情页「内容预览」行往下的内容 */
+const showApiKey = (app: AppItem) => {
+  if (!app.apiKey) return;
+  let modalRef: { destroy: () => void } | null = null;
+  const prefix = publishPrefixOf(app);
+  const url = publishUrlOf(app);
+  modalRef = Modal.success({
+    title: '应用已发布请用最新ApiKey访问',
+    width: 640,
+    content: () =>
+      h('div', { class: 'lp-publishSuccess' }, [
+        h('div', { class: 'lp-publishSuccessRow' }, [
+          h('span', { class: 'lp-detailLabel' }, '访问链接'),
+          h('span', { class: 'lp-publishSuccessUrl', title: url }, url || '未发布'),
+          h(CopyOutlined, {
+            class: 'lp-copyIcon',
+            onClick: () => copyParamText(url),
+          }),
+        ]),
+        h('div', { class: 'lp-publishPanel' }, [
+          h('div', { class: 'lp-publishPanelField' }, [
+            h('span', { class: 'lp-detailLabel' }, '外部链接'),
+            h('div', { class: 'lp-detailValue lp-publishPanelValue' }, [
+              h('div', { class: 'lp-publishPrefixInput' }, [
+                h('span', { class: 'lp-publishPrefixText', title: prefix }, prefix || '未发布'),
+                h(CopyOutlined, {
+                  class: ['lp-copyIcon', { 'is-disabled': !prefix }],
+                  onClick: () => copyParamText(prefix),
+                }),
+              ]),
+              h(
+                'a',
+                {
+                  class: 'lp-link lp-publishPanelLink',
+                  onClick: () => {
+                    modalRef?.destroy();
+                    detailApp.value = app;
+                    previewMode.value = true;
+                    if (!previewHtml.value) refreshPreview(app);
+                  },
+                },
+                '内容预览',
+              ),
+            ]),
+          ]),
+          h(Table, {
+            class: 'lp-table lp-publishParamTable',
+            size: 'middle',
+            bordered: true,
+            rowKey: 'key',
+            pagination: false,
+            columns: publishParamColumns,
+            dataSource: publishParamRowsOf(app),
+          }),
+        ]),
+      ]),
+    okText: '我知道了',
   });
 };
 
@@ -1932,23 +2052,43 @@ const moveFolderOptions = computed(() => {
   color: rgba(26, 26, 26, 0.3);
 }
 
-/* spec158：发布成功只在详情最上方提示一条绿色信息 */
-.lp-publishSuccess {
+/* spec153：外部链接沿用只读框外观；复制图标紧跟在值后面，而不是框的最右边 */
+.lp-publishPrefixInput {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid #b7eb8f;
-  border-radius: 8px;
-  background: #f6ffed;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
   color: rgba(26, 26, 26, 0.88);
-  font-size: 13px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.lp-publishSuccessIcon {
-  color: #52c41a;
-  font-size: 16px;
+.lp-publishPrefixText {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 复制图标与接收参数列一致 */
+.lp-copyIcon {
+  flex: none;
+  color: #0070f3;
+  cursor: pointer;
+}
+
+.lp-copyIcon.is-disabled {
+  color: rgba(26, 26, 26, 0.25);
+  cursor: not-allowed;
 }
 
 /* spec153：预览铺满右窗口、不缩放，页面自身可上下滚动，只留悬浮返回/全屏 */
@@ -2075,5 +2215,59 @@ const moveFolderOptions = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+/* spec151：对外地址下方同页展示的外部链接 + 接收参数表 */
+.lp-publishPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e5e6eb;
+}
+
+.lp-publishPanelField {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.lp-publishPanelValue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+/* spec152：复制图标紧跟链接值，内容预览单独靠右 */
+.lp-publishPanelLink {
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+/* spec158：发布成功弹窗的访问链接行，沿用详情页标签/链接样式 */
+.lp-publishSuccessRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 12px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.lp-publishSuccessUrl {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.88);
 }
 </style>

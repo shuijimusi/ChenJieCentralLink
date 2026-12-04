@@ -228,6 +228,9 @@ export interface SyncLogItem extends SyncJobItem {
   displayName: string;
   connectionName: string;
   databaseName: string;
+  folder?: string;
+  tableKind?: 'source' | 'custom';
+  customTableId?: string;
 }
 
 export interface DictionaryItem {
