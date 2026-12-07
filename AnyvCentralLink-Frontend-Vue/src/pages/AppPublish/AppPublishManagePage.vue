@@ -361,7 +361,9 @@
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">ApiKey</span>
-                <span class="lp-detailValue lp-noSelect">{{ detailApp.apiKey || '-' }}</span>
+                <span class="lp-detailValue lp-noSelect">
+                  {{ detailPublished ? detailApp.apiKey || '-' : '未发布' }}
+                </span>
               </div>
               <div class="lp-detailCell is-full">
                 <span class="lp-detailLabel">对外地址</span>
@@ -385,8 +387,8 @@
                       {{ detailPublishPrefix || '未发布' }}
                     </span>
                     <CopyOutlined
+                      v-if="detailPublished && detailPublishPrefix"
                       class="lp-copyIcon"
-                      :class="{ 'is-disabled': !detailPublishPrefix }"
                       @click="copyParamText(detailPublishPrefix)"
                     />
                   </div>
@@ -903,17 +905,29 @@ const publishUrlOf = (app: AppItem) =>
     ? ''
     : app.publishUrl ||
       `${publishPrefixOf(app)}?UserName={UserName}&Name={Name}&Department={Department}&Role={Role}&ApiKey={ApiKey}`;
-const detailPublishPrefix = computed(() => (detailApp.value ? publishPrefixOf(detailApp.value) : ''));
+/** spec167：外部链接、ApiKey、对外地址统一跟随发布状态——未发布一律显示「未发布」且不给复制 */
+const detailPublished = computed(() => detailApp.value?.status === 'published');
+const detailPublishPrefix = computed(() =>
+  detailApp.value && detailPublished.value ? publishPrefixOf(detailApp.value) : '',
+);
 const detailPublishUrl = computed(() => (detailApp.value ? publishUrlOf(detailApp.value) : ''));
 
 /** spec147：发布详情弹窗——外部链接 + 接收参数表（写死，仅接收参数与 ApiKey 可复制） */
-const publishParamRowsOf = (app: AppItem) => [
-  { key: 'UserName', mode: '动态值', value: '系统用户名', copyValue: false },
-  { key: 'Name', mode: '动态值', value: '系统姓名', copyValue: false },
-  { key: 'Department', mode: '动态值', value: '系统部门', copyValue: false },
-  { key: 'Role', mode: '动态值', value: '系统角色', copyValue: false },
-  { key: 'ApiKey', mode: '固定值', value: app.apiKey || '发布后生成', copyValue: true },
-];
+const publishParamRowsOf = (app: AppItem) => {
+  const published = app.status === 'published';
+  return [
+    { key: 'UserName', mode: '动态值', value: '系统用户名', copyValue: false },
+    { key: 'Name', mode: '动态值', value: '系统姓名', copyValue: false },
+    { key: 'Department', mode: '动态值', value: '系统部门', copyValue: false },
+    { key: 'Role', mode: '动态值', value: '系统角色', copyValue: false },
+    {
+      key: 'ApiKey',
+      mode: '固定值',
+      value: published ? app.apiKey || '-' : '未发布',
+      copyValue: published && Boolean(app.apiKey),
+    },
+  ];
+};
 const publishParamRows = computed(() =>
   detailApp.value ? publishParamRowsOf(detailApp.value) : publishParamRowsOf({} as AppItem),
 );
