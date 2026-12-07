@@ -74,11 +74,10 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of(
-                "http://127.0.0.1:5180",
-                "http://127.0.0.1:5181",
-                "http://127.0.0.1:5182",
-                "http://localhost:5173"));
+        // 应用发布页要能被任意门户 / 内网穿透域名打开：允许任意来源，但不启用 Cookie 凭据，
+        // 鉴权仍走 Authorization 头，跨站页面拿不到本域令牌。
+        configuration.setAllowedOriginPatterns(List.of("*"));
+        configuration.setAllowCredentials(false);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setMaxAge(3600L);

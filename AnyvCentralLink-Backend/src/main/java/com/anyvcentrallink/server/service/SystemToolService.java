@@ -31,6 +31,7 @@ public class SystemToolService {
     private final SourceTableEnsureService ensureService;
     private final SchemaMetadataService schemaMetadataService;
     private final AppPageBuilderService pageBuilderService;
+    private final AppPortalPublishService portalPublishService;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
@@ -47,15 +48,22 @@ public class SystemToolService {
             return tableRelations(params, userName);
         }
         if ("app_page_builder".equals(toolName)) {
+            String mode = firstText(params.get("mode"));
+            if (mode.isEmpty()) {
+                mode = "context";
+            }
+            if ("publish".equalsIgnoreCase(mode)) {
+                // AI 应用发布：读取本机 HTML、发布应用、同步企业门户外链（有则更新、无则新建）
+                return portalPublishService.publish(params);
+            }
             String appId = firstText(params.get("appId"), params.get("app_id"));
             if (appId.isEmpty()) {
                 throw new IllegalArgumentException("缺少 appId");
             }
-            String mode = firstText(params.get("mode"));
             String html = firstText(params.get("html"));
             String resourceKey = firstText(params.get("resourceKey"), params.get("resource_key"));
             boolean keep = "true".equalsIgnoreCase(firstText(params.get("keepPreviewData"), params.get("keep_preview_data")));
-            return pageBuilderService.execute(appId, mode.isEmpty() ? "context" : mode, html, resourceKey, keep);
+            return pageBuilderService.execute(appId, mode, html, resourceKey, keep);
         }
         throw new IllegalArgumentException("未知系统工具: " + toolName);
     }

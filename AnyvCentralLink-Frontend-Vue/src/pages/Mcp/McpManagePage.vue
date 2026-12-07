@@ -950,7 +950,16 @@ const SETTING_LABELS: Record<string, string> = {
   'mcp.session_ttl_minutes': '会话有效时长（分钟）',
   'mcp.timeout_seconds': '工具执行超时（秒）',
   'mcp.self_evolution_enabled': '自进化开关',
+  'mcp.portal.base_url': '企业门户地址（IP:端口）',
+  'mcp.portal.username': '企业门户登录账号',
+  'mcp.portal.password': '企业门户登录密码',
+  'mcp.portal.publish_base_url': '应用发布外网地址',
+  'mcp.portal.folder_id': '门户外链默认目录ID',
+  'mcp.portal.timeout_seconds': '门户接口超时（秒）',
 };
+
+/** 只写不读的参数：后端不回传明文，前端用密码框，留空表示不修改。 */
+const SECRET_SETTING_KEYS = new Set(['mcp.portal.password']);
 
 const DEFAULT_SCRIPT = `# -*- coding: utf-8 -*-
 """MCP 工具脚本示例：入参通过 argv[1] 传入 JSON。"""
@@ -2121,13 +2130,17 @@ const settingColumns = [
     title: '值',
     dataIndex: 'value',
     width: 360,
-    customRender: ({ text, record }: any) =>
-      h(Input, {
-        value: settingDraft.value[record.key] ?? text,
+    customRender: ({ text, record }: any) => {
+      const secret = SECRET_SETTING_KEYS.has(record.key);
+      const props = {
+        value: settingDraft.value[record.key] ?? (secret ? '' : text),
+        placeholder: secret ? '已设置，留空表示不修改' : '',
         'onUpdate:value': (value: string) => {
           settingDraft.value = { ...settingDraft.value, [record.key]: String(value) };
         },
-      }),
+      };
+      return secret ? h(Input.Password, { ...props, visibilityToggle: true }) : h(Input, props);
+    },
   },
   {
     title: '操作',
@@ -2139,8 +2152,14 @@ const settingColumns = [
         {
           class: 'lp-link',
           onClick: async () => {
+            const secret = SECRET_SETTING_KEYS.has(record.key);
+            const draft = settingDraft.value[record.key] ?? '';
+            if (secret && !String(draft).trim()) {
+              message.info('留空表示不修改，密码未变更');
+              return;
+            }
             try {
-              await mcpApi.saveSetting(record.key, settingDraft.value[record.key] ?? record.value);
+              await mcpApi.saveSetting(record.key, secret ? draft : (settingDraft.value[record.key] ?? record.value));
               message.success('已保存');
               await loadSettings();
             } catch (error) {

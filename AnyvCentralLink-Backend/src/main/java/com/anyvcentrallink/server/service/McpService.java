@@ -66,6 +66,12 @@ public class McpService {
         seedSetting("mcp.session_ttl_minutes", "60", "会话有效时长（分钟）");
         seedSetting("mcp.timeout_seconds", "60", "工具执行超时时间（秒）");
         seedSetting("mcp.self_evolution_enabled", "1", "是否开启调用自进化（常用查询沉淀）");
+        seedSetting("mcp.portal.base_url", "", "企业门户地址（纯 IP:端口，不带路由）");
+        seedSetting("mcp.portal.username", "", "企业门户登录账号");
+        seedSetting("mcp.portal.password", "", "企业门户登录密码（只写不读，留空表示不修改）");
+        seedSetting("mcp.portal.publish_base_url", "", "应用发布外网地址（门户可访问的域名，不带 /app-publish）");
+        seedSetting("mcp.portal.folder_id", "1", "企业门户外链默认目录 ID（根目录为 1）");
+        seedSetting("mcp.portal.timeout_seconds", "15", "企业门户接口超时时间（秒）");
         seedSystemTool("resolve_skill", "技能表解析", "工具一：按账套 + 技能名命中历史在用表；未命中按关键词在账套库内搜索候选表。",
                 "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码（如 JHYH/LST/THYH）；多账套时必填，也可在 MCP 地址上用 AccountSet= 传默认值\"},"
                         + "{\"name\":\"skillName\",\"type\":\"string\",\"required\":false,\"description\":\"技能名称（智能体所选技能）\"},"
@@ -89,15 +95,25 @@ public class McpService {
                         + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
                         + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"表名，支持原名、字典别名或连接名+别名\"},"
                         + "{\"name\":\"depth\",\"type\":\"number\",\"required\":false,\"description\":\"向外展开的跳数，默认 1，最大 3\"}]");
-        seedSystemTool("app_page_builder", "AI 应用页面生成",
-                "工具四：应用页面一键生成。context 返回标准数据 HTML 骨架与资源/字段/样例；"
+        seedSystemTool("app_page_builder", "AI 应用发布",
+                "工具四：AI 应用发布。context 返回标准数据 HTML 骨架与资源/字段/样例；"
                         + "build 把 AI 产出的单文件 HTML 改造成平台应用页（注入占位符/SDK/权限标记、剥离预览数据）；"
-                        + "validate 只做发布前校验。",
-                "[{\"name\":\"appId\",\"type\":\"string\",\"required\":true,\"description\":\"应用 ID\"},"
-                        + "{\"name\":\"mode\",\"type\":\"string\",\"required\":true,"
-                        + "\"description\":\"context（取上下文）| build（改造 HTML）| validate（只校验）\"},"
-                        + "{\"name\":\"html\",\"type\":\"string\",\"required\":false,\"description\":\"AI 产出的单文件 HTML，mode=build/validate 时必填\"},"
+                        + "validate 只做发布前校验；publish 读取本机 HTML 绝对路径，构建并发布应用（刷新 ApiKey），"
+                        + "再同步企业门户外链：已有则更新 ApiKey 与链接，没有则根目录新建，永不删除。",
+                "[{\"name\":\"mode\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"context（取上下文）| build（改造 HTML）| validate（只校验）| publish（发布并同步门户）\"},"
+                        + "{\"name\":\"appId\",\"type\":\"string\",\"required\":false,"
+                        + "\"description\":\"应用 ID；publish 时为空则用 appName + templateAppId 新建\"},"
+                        + "{\"name\":\"html\",\"type\":\"string\",\"required\":false,\"description\":\"单文件 HTML，mode=build/validate 时使用\"},"
+                        + "{\"name\":\"htmlPath\",\"type\":\"string\",\"required\":false,"
+                        + "\"description\":\"本机 HTML 文件绝对路径（mode=publish 必填），后端直接读磁盘，不做上传\"},"
+                        + "{\"name\":\"appName\",\"type\":\"string\",\"required\":false,\"description\":\"应用名称 / 门户外链名称\"},"
+                        + "{\"name\":\"templateAppId\",\"type\":\"string\",\"required\":false,"
+                        + "\"description\":\"新建应用时复用该应用的数据配置（连接、资源清单）\"},"
                         + "{\"name\":\"resourceKey\",\"type\":\"string\",\"required\":false,\"description\":\"要绑定的资源配置 key，默认第一个资源\"},"
+                        + "{\"name\":\"syncPortal\",\"type\":\"boolean\",\"required\":false,\"description\":\"是否同步企业门户，默认 true\"},"
+                        + "{\"name\":\"dryRun\",\"type\":\"boolean\",\"required\":false,"
+                        + "\"description\":\"只预览发布结果与门户 payload，不写应用、不写门户（需传已存在的 appId）\"},"
                         + "{\"name\":\"keepPreviewData\",\"type\":\"boolean\",\"required\":false,\"description\":\"是否保留内嵌样例数据，默认 false（发布版会剥离）\"}]");
         try {
             Files.createDirectories(Paths.get(getSetting("mcp.script_dir", defaultScriptDir)));
@@ -323,10 +339,42 @@ public class McpService {
                 .filter(item -> item.getKey() != null && item.getKey().startsWith("mcp."))
                 .filter(item -> !"mcp.api.key".equals(item.getKey()))
                 .sorted(java.util.Comparator.comparing(SystemSettingEntity::getKey))
+                .map(this::maskedSetting)
                 .toList();
     }
 
+    /** 只写不读的参数：接口永不回传明文，保存时留空表示保持原值。 */
+    private static final java.util.Set<String> SECRET_SETTINGS = java.util.Set.of("mcp.portal.password");
+
+    public boolean isSecretSetting(String key) {
+        return key != null && SECRET_SETTINGS.contains(key);
+    }
+
+    /** 回传前端前脱敏：密文类参数值一律置空，前端只显示「已设置 / 留空不修改」。 */
+    private SystemSettingEntity maskedSetting(SystemSettingEntity item) {
+        if (item == null || !isSecretSetting(item.getKey())) {
+            return item;
+        }
+        SystemSettingEntity copy = new SystemSettingEntity();
+        copy.setKey(item.getKey());
+        copy.setValue("");
+        copy.setDescription(item.getDescription());
+        copy.setUpdatedAt(item.getUpdatedAt());
+        return copy;
+    }
+
     public SystemSettingEntity saveSetting(String key, String value) {
+        if (isSecretSetting(key) && (value == null || value.isBlank())) {
+            // 密码留空 = 不修改，避免前端用掩码覆盖真实口令
+            return maskedSetting(settingRepository.findById(key).orElseGet(() -> {
+                SystemSettingEntity created = new SystemSettingEntity();
+                created.setKey(key);
+                created.setValue("");
+                created.setDescription("");
+                created.setUpdatedAt(TimeUtil.now());
+                return created;
+            }));
+        }
         SystemSettingEntity entity = settingRepository.findById(key).orElseGet(() -> {
             SystemSettingEntity created = new SystemSettingEntity();
             created.setKey(key);
@@ -335,7 +383,7 @@ public class McpService {
         });
         entity.setValue(value);
         entity.setUpdatedAt(TimeUtil.now());
-        return settingRepository.save(entity);
+        return maskedSetting(settingRepository.save(entity));
     }
 
     /** 自进化：把高频调用参数沉淀为建议模板。 */

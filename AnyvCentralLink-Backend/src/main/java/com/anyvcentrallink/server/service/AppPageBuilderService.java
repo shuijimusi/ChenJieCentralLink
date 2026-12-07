@@ -465,18 +465,32 @@ public class AppPageBuilderService {
   var APP = window.__ANYVCENTRALLINK_APP__ || {};
   var base = APP.apiBase || ('/api/apps/' + APP.appId);
   var token = '';
-  try { token = localStorage.getItem('anyvcentrallink-token') || localStorage.getItem('ZR-Token') || ''; } catch (e) { token = ''; }
+  function readCache(key) {
+    try { return sessionStorage.getItem(key) || ''; } catch (e) { return ''; }
+  }
+  function writeCache(key, value) {
+    try { sessionStorage.setItem(key, value); } catch (e) {}
+  }
   function ready() {
     if (token) return Promise.resolve(token);
     var q = new URLSearchParams(location.search);
     var apiKey = q.get('ApiKey') || q.get('apiKey') || '';
-    var body = new URLSearchParams({ UserName: q.get('UserName') || '', Name: q.get('Name') || '',
+    var userName = q.get('UserName') || '';
+    var cacheKey = 'anyvcentrallink-token:' + (APP.appId || '') + ':' + userName;
+    if (!apiKey) {
+      token = readCache(cacheKey);
+      if (!token) {
+        try { token = localStorage.getItem('anyvcentrallink-token') || localStorage.getItem('ZR-Token') || ''; } catch (e) { token = ''; }
+      }
+      if (token) return Promise.resolve(token);
+    }
+    var body = new URLSearchParams({ UserName: userName, Name: q.get('Name') || '',
       Department: q.get('Department') || '', Role: q.get('Role') || '' });
     return fetch('/api/auth/runtime-token?' + body.toString(), {
       method: 'POST', headers: apiKey ? { ApiKey: apiKey } : {}
     }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
       token = (data && data.token) || '';
-      if (token) { try { localStorage.setItem('anyvcentrallink-token', token); } catch (e) {} }
+      if (token) writeCache(cacheKey, token);
       return token;
     });
   }
