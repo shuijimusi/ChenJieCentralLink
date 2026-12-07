@@ -1618,16 +1618,18 @@ const showApiKey = (app: AppItem) => {
     width: 640,
     content: () =>
       h('div', { class: 'lp-publishSuccess' }, [
-        h('div', { class: 'lp-publishSuccessRow' }, [
-          h('span', { class: 'lp-detailLabel' }, '访问链接'),
-          h('span', { class: 'lp-publishSuccessUrl', title: url }, url || '未发布'),
-          h(CopyOutlined, {
-            class: 'lp-copyIcon',
-            onClick: () => copyParamText(url),
-          }),
-        ]),
-        h('div', { class: 'lp-publishPanel' }, [
-          h('div', { class: 'lp-publishPanelField' }, [
+        h('div', { class: 'lp-detailGrid lp-publishSuccessGrid' }, [
+          h('div', { class: 'lp-detailCell is-full' }, [
+            h('span', { class: 'lp-detailLabel' }, '对外地址'),
+            h('div', { class: 'lp-detailValue lp-publishSuccessValue' }, [
+              h('span', { class: 'lp-publishSuccessUrl', title: url }, url || '未发布'),
+              h(CopyOutlined, {
+                class: 'lp-copyIcon',
+                onClick: () => copyParamText(url),
+              }),
+            ]),
+          ]),
+          h('div', { class: 'lp-detailCell is-full' }, [
             h('span', { class: 'lp-detailLabel' }, '外部链接'),
             h('div', { class: 'lp-detailValue lp-publishPanelValue' }, [
               h('div', { class: 'lp-publishPrefixInput' }, [
@@ -1652,6 +1654,8 @@ const showApiKey = (app: AppItem) => {
               ),
             ]),
           ]),
+        ]),
+        h('div', { class: 'lp-publishPanel' }, [
           h(Table, {
             class: 'lp-table lp-publishParamTable',
             size: 'middle',
@@ -2238,16 +2242,7 @@ const moveFolderOptions = computed(() => {
   margin-left: 8px;
 }
 
-/* spec158：发布成功弹窗的访问链接行，沿用详情页标签/链接样式 */
-.lp-publishSuccessRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-right: 12px;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  overflow: hidden;
-}
+/* spec172：弹窗内的详情样式在下方非 scoped 样式块中定义（Modal 内容挂到 body） */
 
 .lp-publishSuccessUrl {
   flex: 1 1 auto;
@@ -2257,5 +2252,114 @@ const moveFolderOptions = computed(() => {
   text-overflow: ellipsis;
   font-size: 13px;
   color: rgba(26, 26, 26, 0.88);
+}
+</style>
+
+<style>
+/* spec172：发布成功弹窗由 Modal 挂载到 body，scoped 样式不生效，这里复刻详情页两行样式 */
+.lp-publishSuccess .lp-detailGrid {
+  display: grid;
+  grid-template-columns: 1fr;
+  margin-bottom: 12px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.lp-publishSuccess .lp-detailCell {
+  display: flex;
+  min-width: 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.lp-publishSuccess .lp-detailCell:last-child {
+  border-bottom: none;
+}
+
+.lp-publishSuccess .lp-detailLabel {
+  flex: none;
+  width: 92px;
+  padding: 9px 12px;
+  background: #fafafa;
+  color: rgba(26, 26, 26, 0.6);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lp-publishSuccess .lp-detailValue {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 12px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.88);
+}
+
+.lp-publishSuccess .lp-publishSuccessValue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-publishSuccess .lp-publishSuccessUrl {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.88);
+}
+
+.lp-publishSuccess .lp-publishPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lp-publishSuccess .lp-publishPanelValue {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.lp-publishSuccess .lp-publishPrefixInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 14px;
+  color: rgba(26, 26, 26, 0.88);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.lp-publishSuccess .lp-publishPrefixText {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.lp-publishSuccess .lp-copyIcon {
+  flex: none;
+  color: #0070f3;
+  cursor: pointer;
+}
+
+.lp-publishSuccess .lp-publishPanelLink {
+  flex-shrink: 0;
+  margin-left: 8px;
+  color: #0070f3;
+  cursor: pointer;
 }
 </style>
