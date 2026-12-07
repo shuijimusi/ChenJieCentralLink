@@ -44,6 +44,7 @@ public class LegacyConnectConfigController {
     private final ConnectStore store;
     private final ConnectRuntimeService runtime;
     private final JdbcTemplate jdbc;
+    private final com.anyvcentrallink.server.service.LocalSqlService localSqlService;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final String CONFIG_TABLE = "bridge-configs";
@@ -694,6 +695,10 @@ public class LegacyConnectConfigController {
         }
     }
 
+    /**
+     * 企业数据 SQL：只允许 SELECT / WITH。
+     * 查询在本机 DuckDB 上对 pkl 执行，不回源库；涉及的源表若无 pkl 会自动首次全量并纳入数据源数据。
+     */
     private AjaxResult runSql(Map<String, Object> body) {
         long connectionId = longVal(body.get("connectionId"), 0);
         String sqlText = str(body.get("sqlText"));
@@ -703,46 +708,35 @@ public class LegacyConnectConfigController {
             result.put("message", "数据源或 SQL 为空");
             return AjaxResult.success(result);
         }
-        try {
-            Map<String, Object> connection = store.get("connections", connectionId);
-            DriverManager.setLoginTimeout(10);
-            try (Connection conn = DriverManager.getConnection(jdbcUrl(connection),
-                    str(connection.get("username")), str(connection.get("password")));
-                 Statement statement = conn.createStatement()) {
-                statement.setMaxRows(500);
-                String trimmed = sqlText.trim().toLowerCase();
-                if (trimmed.startsWith("select") || trimmed.startsWith("with") || trimmed.startsWith("exec")) {
-                    try (ResultSet rs = statement.executeQuery(sqlText)) {
-                        ResultSetMetaData meta = rs.getMetaData();
-                        int count = meta.getColumnCount();
-                        List<String> columns = new ArrayList<>();
-                        for (int i = 1; i <= count; i++) {
-                            columns.add(meta.getColumnLabel(i));
-                        }
-                        List<Map<String, Object>> rows = new ArrayList<>();
-                        while (rs.next()) {
-                            Map<String, Object> row = new LinkedHashMap<>();
-                            for (int i = 1; i <= count; i++) {
-                                row.put(meta.getColumnLabel(i), rs.getObject(i));
-                            }
-                            rows.add(row);
-                        }
-                        result.put("success", true);
-                        result.put("columns", columns);
-                        result.put("rows", rows);
-                        result.put("total", rows.size());
-                    }
-                } else {
-                    int affected = statement.executeUpdate(sqlText);
-                    result.put("success", true);
-                    result.put("affected", affected);
-                }
-            }
-        } catch (Exception error) {
+        Map<String, Object> connection = safeConnection(connectionId);
+        if (connection == null) {
             result.put("success", false);
-            result.put("message", rootMessage(error));
+            result.put("message", "数据源不存在: " + connectionId);
+            return AjaxResult.success(result);
         }
+        com.anyvcentrallink.server.service.LocalSqlService.SqlResult sqlResult =
+                localSqlService.execute(str(connection.get("database")), sqlText, 500);
+        result.put("success", sqlResult.success());
+        if (!sqlResult.success()) {
+            result.put("message", sqlResult.message());
+            if (!sqlResult.pendingTables().isEmpty()) {
+                result.put("pendingTables", sqlResult.pendingTables());
+            }
+            return AjaxResult.success(result);
+        }
+        result.put("columns", sqlResult.columns());
+        result.put("rows", sqlResult.rows());
+        result.put("total", sqlResult.total());
+        result.put("tables", sqlResult.tables());
         return AjaxResult.success(result);
+    }
+
+    private Map<String, Object> safeConnection(long connectionId) {
+        try {
+            return store.get("connections", connectionId);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private AjaxResult httpTest(Map<String, Object> body) {

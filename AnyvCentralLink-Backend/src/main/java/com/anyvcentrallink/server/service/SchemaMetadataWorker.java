@@ -32,9 +32,12 @@ public class SchemaMetadataWorker {
                 continue;
             }
             try {
-                schemaMetadataService.sync(connection.getId());
+                java.util.Map<String, Object> result = schemaMetadataService.sync(connection.getId());
+                log.info("库表结构同步完成 {}: 业务表 {} 张 / 字段 {} 个 / 关系 {} 条（变更 {}）",
+                        database, result.get("tables"), result.get("columns"), result.get("relations"),
+                        result.get("added"));
             } catch (Exception e) {
-                log.debug("库表结构同步跳过 {}: {}", connection.getName(), e.getMessage());
+                log.warn("库表结构同步失败 {}: {}", connection.getName(), e.getMessage());
             }
         }
     }

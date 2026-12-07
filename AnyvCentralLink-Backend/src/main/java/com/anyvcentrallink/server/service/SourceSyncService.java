@@ -86,11 +86,19 @@ public class SourceSyncService {
         return paused;
     }
 
-    /** 执行同步任务，jobType = FULL / INCR / SUB。 */
+    /** 执行同步任务，jobType = FULL / FULL_AUTO / INCR / SUB。 */
     public int execute(String tableId, String jobType) {
         DataSourceTableEntity entity = tableRepository.findById(tableId).orElse(null);
         if (entity == null) {
             return 0;
+        }
+        // 查询入口自动触发的全量：已有 pkl 直接复用，不做第二次同表全量
+        if ("FULL_AUTO".equalsIgnoreCase(jobType)) {
+            if (pklReady(entity)) {
+                log.debug("已有 pkl，跳过自动全量 {}.{}", entity.getDatabaseName(), entity.getTableName());
+                return 0;
+            }
+            jobType = "FULL";
         }
         if (!running.add(tableId)) {
             return 0;
@@ -445,6 +453,19 @@ public class SourceSyncService {
 
     public boolean isRunning(String tableId) {
         return running.contains(tableId);
+    }
+
+    /** 表中是否已有可用 pkl（文件存在且非空）。 */
+    private boolean pklReady(DataSourceTableEntity entity) {
+        if (entity.getDatabaseName() == null || entity.getTableName() == null) {
+            return false;
+        }
+        try {
+            java.nio.file.Path path = pklService.resolve(entity.getDatabaseName(), entity.getTableName());
+            return java.nio.file.Files.exists(path) && java.nio.file.Files.size(path) > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private Connection open(DataConnectionEntity conn, String database) throws Exception {

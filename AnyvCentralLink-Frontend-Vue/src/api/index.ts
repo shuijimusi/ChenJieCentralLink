@@ -173,6 +173,8 @@ export interface SchemaGraphNode {
   schema: string;
   table: string;
   key: string;
+  alias?: string;
+  connectionName?: string;
   columns: SchemaGraphColumn[];
 }
 

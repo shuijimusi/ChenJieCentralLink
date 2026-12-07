@@ -34,6 +34,7 @@ public class AppRuntimeService {
     private final AppFieldPermissionRepository fieldPermissionRepository;
     private final DataConnectionRepository connectionRepository;
     private final PklService pklService;
+    private final SourceTableEnsureService ensureService;
     private final UserSyncService userSyncService;
     private final ObjectMapper objectMapper;
 
@@ -108,6 +109,8 @@ public class AppRuntimeService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未指定数据表");
         }
         userSyncService.sync(userName, name, department, role);
+        // 应用取全量数据时自动接入源表：无 pkl 触发首次全量（插队），有 pkl 直接复用
+        ensureService.ensure(db, table);
         PklService.PklData data = pklService.read(db, table, resolveLimit(app));
         Map<String, Set<String>> rules = permissionRules(app.getId(), table);
         Set<String> roles = new LinkedHashSet<>(UserSyncService.splitRoles(role));

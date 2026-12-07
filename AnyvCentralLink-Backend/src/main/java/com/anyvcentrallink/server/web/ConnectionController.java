@@ -34,6 +34,21 @@ public class ConnectionController {
 
     private final DataConnectionRepository repo;
     private final JdbcSupport jdbc;
+    private final com.anyvcentrallink.server.service.SchemaMetadataService schemaMetadataService;
+
+    /** 保存连接后立刻在后台拉取该库的元数据（表名/列名/别名），首轮全量、之后增量。 */
+    private void syncMetadataAsync(String connectionId) {
+        if (connectionId == null || connectionId.isBlank()) {
+            return;
+        }
+        java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                schemaMetadataService.sync(connectionId);
+            } catch (Exception ignored) {
+                // 源库暂时不可达时不阻塞连接保存，定时任务会继续增量重试
+            }
+        });
+    }
 
     @GetMapping
     public PageResult<DataConnectionEntity> list(@RequestParam(defaultValue = "1") int page,
@@ -99,7 +114,9 @@ public class ConnectionController {
             body.setCreator("开发人员");
         }
         body.setUpdatedAt(TimeUtil.now());
-        return repo.save(body);
+        DataConnectionEntity saved = repo.save(body);
+        syncMetadataAsync(saved.getId());
+        return saved;
     }
 
     @PutMapping
@@ -126,7 +143,9 @@ public class ConnectionController {
         // 历史连接保存时一律归一到 CDC
         existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
         existing.setUpdatedAt(TimeUtil.now());
-        return repo.save(existing);
+        DataConnectionEntity saved = repo.save(existing);
+        syncMetadataAsync(saved.getId());
+        return saved;
     }
 
     /** 连接名称是数据源数据的表别名来源，必须全局唯一（忽略大小写与首尾空格）。 */

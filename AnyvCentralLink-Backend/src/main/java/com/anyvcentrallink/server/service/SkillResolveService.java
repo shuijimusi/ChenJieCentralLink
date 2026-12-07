@@ -214,7 +214,10 @@ public class SkillResolveService {
         return result;
     }
 
-    /** 关键词搜索：限定在当前账套库内（database 为空时才全库搜）。 */
+    /**
+     * 关键词搜索：范围是库表元数据里的业务表全集（与数据源数据同口径），
+     * 命中依据为表名、表别名、字段名、字段别名，匹配与返回结构沿用原有实现。
+     */
     private List<Map<String, Object>> search(String keyword, String database) {
         List<Map<String, Object>> result = new ArrayList<>();
         if (keyword == null || keyword.isBlank()) {
@@ -224,21 +227,30 @@ public class SkillResolveService {
         String db = database == null ? "" : database.trim();
         Set<String> seen = new LinkedHashSet<>();
 
+        // 表别名：数据源数据里维护的中文别名（未接入的表回退原表名）
+        Map<String, String> tableAliases = new LinkedHashMap<>();
         for (DataSourceTableEntity item : dataSourceTableRepository.findAll()) {
             if (item.getDatabaseName() == null || item.getTableName() == null) {
+                continue;
+            }
+            String alias = item.getDisplayName() == null ? "" : item.getDisplayName().trim();
+            if (!alias.isEmpty()) {
+                tableAliases.put(key(item.getDatabaseName(), item.getTableName()), alias);
+            }
+        }
+        // 字段别名：数据字典里的中文名
+        Map<String, Set<String>> columnIndex = new LinkedHashMap<>();
+        Map<String, Set<String>> fieldAliasIndex = new LinkedHashMap<>();
+        for (SourceSchemaColumnEntity item : schemaColumnRepository.findAll()) {
+            if (item.getTableName() == null || item.getColumnName() == null) {
                 continue;
             }
             if (!db.isEmpty() && !db.equalsIgnoreCase(item.getDatabaseName())) {
                 continue;
             }
-            String display = item.getDisplayName() == null ? "" : item.getDisplayName();
-            if (matches(item.getTableName(), kw) || matches(display, kw) || matches(item.getDatabaseName(), kw)) {
-                String tableKey = key(item.getDatabaseName(), item.getTableName());
-                if (seen.add(tableKey)) {
-                    result.add(tableInfo("", item.getDatabaseName(), item.getTableName(), display, "table",
-                            "表名/显示名命中关键词"));
-                }
-            }
+            String tableKey = key(item.getDatabaseName(), item.getTableName());
+            columnIndex.computeIfAbsent(tableKey, k -> new LinkedHashSet<>())
+                    .add(item.getColumnName().toLowerCase(Locale.ROOT));
         }
         for (DataDictionaryEntity item : dictionaryRepository.findAll()) {
             if (item.getTableName() == null || item.getFieldName() == null) {
@@ -248,40 +260,64 @@ public class SkillResolveService {
             if (!db.isEmpty() && !db.equalsIgnoreCase(itemDatabase)) {
                 continue;
             }
-            if (matches(item.getTableName(), kw) || matches(item.getChineseName(), kw)
-                    || matches(item.getFieldName(), kw)) {
-                String tableKey = key(itemDatabase, item.getTableName());
-                if (seen.add(tableKey)) {
-                    result.add(tableInfo("", itemDatabase, item.getTableName(), item.getTableName(),
-                            "dictionary", "数据字典中文名命中关键词"));
-                }
+            String chinese = item.getChineseName() == null ? "" : item.getChineseName().trim();
+            if (chinese.isEmpty()) {
+                continue;
             }
+            fieldAliasIndex.computeIfAbsent(key(itemDatabase, item.getTableName()), k -> new LinkedHashSet<>())
+                    .add(chinese.toLowerCase(Locale.ROOT));
         }
-        for (SourceSchemaTableEntity item : schemaTableRepository.findAll()) {
+
+        List<SourceSchemaTableEntity> tables = schemaTableRepository.findAll();
+        // 第一轮：表名 / 表别名命中优先返回
+        for (SourceSchemaTableEntity item : tables) {
             if (!db.isEmpty() && !db.equalsIgnoreCase(item.getDatabaseName())) {
                 continue;
             }
-            if (matches(item.getTableName(), kw)) {
-                String tableKey = key(item.getDatabaseName(), item.getTableName());
+            String tableKey = key(item.getDatabaseName(), item.getTableName());
+            String alias = tableAliases.get(tableKey);
+            if (matches(item.getTableName(), kw) || matches(alias, kw)) {
                 if (seen.add(tableKey)) {
                     result.add(tableInfo("", item.getDatabaseName(), item.getTableName(),
-                            item.getTableName(), "metadata", "库表元数据命中关键词"));
+                            alias == null ? item.getTableName() : alias, "metadata",
+                            alias == null ? "库表元数据表名命中关键词" : "表别名命中关键词"));
                 }
             }
         }
-        for (SourceSchemaColumnEntity item : schemaColumnRepository.findAll()) {
+        // 第二轮：字段名 / 字段别名命中
+        for (SourceSchemaTableEntity item : tables) {
             if (!db.isEmpty() && !db.equalsIgnoreCase(item.getDatabaseName())) {
                 continue;
             }
-            if (matches(item.getColumnName(), kw) || matches(item.getDataType(), kw)) {
-                String tableKey = key(item.getDatabaseName(), item.getTableName());
+            String tableKey = key(item.getDatabaseName(), item.getTableName());
+            if (seen.contains(tableKey)) {
+                continue;
+            }
+            if (containsAny(columnIndex.get(tableKey), kw) || containsAny(fieldAliasIndex.get(tableKey), kw)) {
                 if (seen.add(tableKey)) {
+                    String alias = tableAliases.get(tableKey);
                     result.add(tableInfo("", item.getDatabaseName(), item.getTableName(),
-                            item.getTableName(), "metadata", "字段结构命中关键词"));
+                            alias == null ? item.getTableName() : alias, "metadata",
+                            "字段名/字段别名命中关键词"));
                 }
+            }
+            if (result.size() >= 10) {
+                break;
             }
         }
         return result.size() > 10 ? new ArrayList<>(result.subList(0, 10)) : result;
+    }
+
+    private boolean containsAny(Set<String> values, String kw) {
+        if (values == null || values.isEmpty()) {
+            return false;
+        }
+        for (String value : values) {
+            if (value != null && value.contains(kw)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void upsertSkillTable(String skillName, String accountSet, String database, String table,

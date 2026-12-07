@@ -103,6 +103,8 @@ anyvcentrallink:
     full-sync-retry: "${FULL_SYNC_RETRY:2}"
     # 增量每批最大行数
     incremental-max-rows: "${INCREMENTAL_MAX_ROWS:5000}"
+    # 查询入口自动接入源表后，等待首次全量落盘的最长时间
+    ensure-wait-ms: "${ENSURE_WAIT_MS:15000}"
   download:
     # 应用安装包存放目录
     dir: "${DOWNLOAD_DIR:${user.dir}/data/downloads}"

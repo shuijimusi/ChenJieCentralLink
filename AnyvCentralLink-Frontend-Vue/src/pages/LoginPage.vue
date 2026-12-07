@@ -38,7 +38,7 @@
                   </svg>
                 </span>
                 <template #overlay>
-                  <a-menu :selected-keys="[language]" @click="({ key }: { key: string }) => changeLanguage(key)">
+                  <a-menu :selected-keys="[language]" @click="onMenuClick">
                     <a-menu-item key="zh">中文（简体）</a-menu-item>
                     <a-menu-item key="en">English</a-menu-item>
                   </a-menu>
@@ -77,6 +77,11 @@ const changeLanguage = (value: string) => {
   language.value = value;
   localStorage.setItem('anyvcentrallink-language', value);
   document.documentElement.lang = value === 'en' ? 'en' : 'zh-CN';
+};
+
+/** a-menu 点击事件：取 key 作为语言标识。 */
+const onMenuClick = ({ key }: { key: string | number }) => {
+  changeLanguage(String(key));
 };
 
 const submit = async () => {

@@ -28,6 +28,7 @@ public class SystemToolService {
     private final SkillResolveService skillResolveService;
     private final AccountSetService accountSetService;
     private final TableAliasService tableAliasService;
+    private final SourceTableEnsureService ensureService;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
@@ -112,6 +113,8 @@ public class SystemToolService {
 
         Set<String> roles = permissionService.resolveRoles(userName);
         int readLimit = Math.min(Math.max(limit * 20, 200), 5000);
+        // MCP 查询取全量数据时自动接入源表：无 pkl 触发首次全量（插队），有 pkl 直接复用
+        SourceTableEnsureService.EnsureResult ensured = ensureService.ensure(database, rawTable);
         PklService.PklData data = pklService.read(database, rawTable, readLimit);
         DataPermissionService.Filtered filtered = permissionService.filter(data, database, rawTable, fields, roles);
 
@@ -150,6 +153,11 @@ public class SystemToolService {
         result.put("returned", rows.size());
         result.put("hiddenFields", hiddenFields);
         result.put("missing", missing);
+        result.put("autoJoined", ensured.autoJoined());
+        result.put("syncing", ensured.syncing());
+        if (missing) {
+            result.put("hint", ensured.message());
+        }
         result.put("skill", skillResolveService.noteQuery(accountCode, database, rawTable,
                 params.get("reason"), userName, sessionId));
         result.put("sessionId", sessionId);

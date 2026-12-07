@@ -49,8 +49,11 @@ public class SchemaMetadataService {
     private final SourceSchemaColumnRepository columnRepository;
     private final SourceSchemaRelationRepository relationRepository;
     private final DataDictionaryRepository dictionaryRepository;
+    private final com.anyvcentrallink.server.repository.DataSourceTableRepository dataSourceTableRepository;
+    private final com.anyvcentrallink.server.repository.DataConnectionRepository connectionRepository;
 
     /** 全库结构增量同步：新增/变更 upsert，源库已删除的表/字段/关系同步删除。 */
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> sync(String connectionId) {
         DataConnectionEntity conn = jdbc.findConnection(connectionId);
         String database = conn.getDatabase();
@@ -60,10 +63,11 @@ public class SchemaMetadataService {
         List<Map<String, String>> tables = new ArrayList<>();
         List<Map<String, Object>> columns = new ArrayList<>();
         List<Map<String, String>> relations = new ArrayList<>();
+        Set<String> allowed = new LinkedHashSet<>();
         try (Connection c = jdbc.open(conn, database)) {
-            readTables(c, tables);
-            readColumns(c, columns);
-            readRelations(c, relations);
+            readTables(c, conn, tables, allowed);
+            readColumns(c, columns, allowed);
+            readRelations(c, relations, allowed);
             inferRelations(tables, columns, relations);
         } catch (Exception e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "读取源库结构失败: " + e.getMessage());
@@ -247,9 +251,16 @@ public class SchemaMetadataService {
             }
             if (selected.isEmpty()) {
                 selected.addAll(connected);
+                for (SourceSchemaTableEntity table : allTables) {
+                    selected.add(key(table.getSchemaName(), table.getTableName()));
+                }
             }
         } else {
+            // 无关键词时展示全库业务表：有关系的排前面，其余按表名补齐（前端按 limit 截断）
             selected.addAll(connected);
+            for (SourceSchemaTableEntity table : allTables) {
+                selected.add(key(table.getSchemaName(), table.getTableName()));
+            }
         }
         if (selected.isEmpty()) {
             for (SourceSchemaTableEntity table : allTables) {
@@ -257,7 +268,7 @@ public class SchemaMetadataService {
             }
         }
         List<String> ordered = new ArrayList<>(selected);
-        int max = Math.max(10, Math.min(limit, 200));
+        int max = Math.max(10, Math.min(limit, 2000));
         if (ordered.size() > max) {
             ordered = new ArrayList<>(ordered.subList(0, max));
         }
@@ -267,6 +278,30 @@ public class SchemaMetadataService {
         for (DataDictionaryEntity item : dictionaryRepository.findByDatabaseName(database)) {
             if (item.getTableName() != null && item.getFieldName() != null) {
                 dictionary.put(key(item.getTableName(), item.getFieldName()), item);
+            }
+        }
+        // 表别名（数据源数据里维护的中文别名）与所属连接名，供 ER 图与 MCP 检索复用
+        Map<String, String> tableAliases = new LinkedHashMap<>();
+        String connectionName = "";
+        for (com.anyvcentrallink.server.entity.DataSourceTableEntity item
+                : dataSourceTableRepository.findByDatabaseName(database)) {
+            if (item.getTableName() == null) {
+                continue;
+            }
+            String alias = item.getDisplayName() == null ? "" : item.getDisplayName().trim();
+            if (!alias.isEmpty() && !alias.equalsIgnoreCase(item.getTableName())) {
+                tableAliases.put(item.getTableName(), alias);
+            }
+            if (connectionName.isEmpty() && item.getConnectionName() != null) {
+                connectionName = item.getConnectionName();
+            }
+        }
+        if (connectionName.isEmpty()) {
+            for (DataConnectionEntity item : connectionRepository.findAll()) {
+                if (item.getDatabase() != null && item.getDatabase().equalsIgnoreCase(database)) {
+                    connectionName = item.getName() == null ? "" : item.getName();
+                    break;
+                }
             }
         }
 
@@ -291,6 +326,8 @@ public class SchemaMetadataService {
             node.put("schema", schema);
             node.put("table", table);
             node.put("key", key(schema, table));
+            node.put("alias", tableAliases.getOrDefault(table, table));
+            node.put("connectionName", connectionName);
             node.put("columns", columns);
             nodes.add(node);
         }
@@ -439,22 +476,30 @@ public class SchemaMetadataService {
         }
     }
 
-    private void readTables(Connection c, List<Map<String, String>> tables) throws Exception {
+    private void readTables(Connection c, DataConnectionEntity conn, List<Map<String, String>> tables,
+                            Set<String> allowed) throws Exception {
         String sql = "SELECT s.name AS schema_name, t.name AS table_name FROM sys.tables t"
                 + " JOIN sys.schemas s ON s.schema_id = t.schema_id"
                 + " WHERE t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams'"
                 + " ORDER BY s.name, t.name";
         try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
+                String schema = rs.getString("schema_name");
+                String table = rs.getString("table_name");
+                // 与数据源数据同口径：只收业务表，视图 / 系统表 / 权限表不进元数据
+                if (!jdbc.isBusinessTable(conn, schema, table)) {
+                    continue;
+                }
                 Map<String, String> item = new LinkedHashMap<>();
-                item.put("schema", rs.getString("schema_name"));
-                item.put("table", rs.getString("table_name"));
+                item.put("schema", schema);
+                item.put("table", table);
                 tables.add(item);
+                allowed.add(key(schema, table));
             }
         }
     }
 
-    private void readColumns(Connection c, List<Map<String, Object>> columns) throws Exception {
+    private void readColumns(Connection c, List<Map<String, Object>> columns, Set<String> allowed) throws Exception {
         String sql = "SELECT s.name AS schema_name, t.name AS table_name, col.name AS column_name,"
                 + " ty.name AS type_name, col.max_length, col.is_nullable, col.column_id,"
                 + " CASE WHEN ix.column_id IS NULL THEN 0 ELSE 1 END AS is_pk"
@@ -470,9 +515,14 @@ public class SchemaMetadataService {
                 + " ORDER BY s.name, t.name, col.column_id";
         try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
+                String schema = rs.getString("schema_name");
+                String table = rs.getString("table_name");
+                if (!allowed.contains(key(schema, table))) {
+                    continue;
+                }
                 Map<String, Object> item = new LinkedHashMap<>();
-                item.put("schema", rs.getString("schema_name"));
-                item.put("table", rs.getString("table_name"));
+                item.put("schema", schema);
+                item.put("table", table);
                 item.put("name", rs.getString("column_name"));
                 item.put("type", typeName(rs.getString("type_name"), rs.getInt("max_length")));
                 item.put("nullable", rs.getBoolean("is_nullable"));
@@ -483,7 +533,7 @@ public class SchemaMetadataService {
         }
     }
 
-    private void readRelations(Connection c, List<Map<String, String>> relations) throws Exception {
+    private void readRelations(Connection c, List<Map<String, String>> relations, Set<String> allowed) throws Exception {
         String sql = "SELECT fk.name AS fk_name,"
                 + " ps.name AS from_schema, pt.name AS from_table, pc.name AS from_column,"
                 + " rs.name AS to_schema, rt.name AS to_table, rc.name AS to_column"
@@ -498,13 +548,20 @@ public class SchemaMetadataService {
                 + " ORDER BY fk.name, fkc.constraint_column_id";
         try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
+                String fromSchema = rs.getString("from_schema");
+                String fromTable = rs.getString("from_table");
+                String toSchema = rs.getString("to_schema");
+                String toTable = rs.getString("to_table");
+                if (!allowed.contains(key(fromSchema, fromTable)) || !allowed.contains(key(toSchema, toTable))) {
+                    continue;
+                }
                 Map<String, String> item = new LinkedHashMap<>();
                 item.put("name", rs.getString("fk_name"));
-                item.put("fromSchema", rs.getString("from_schema"));
-                item.put("fromTable", rs.getString("from_table"));
+                item.put("fromSchema", fromSchema);
+                item.put("fromTable", fromTable);
                 item.put("fromColumn", rs.getString("from_column"));
-                item.put("toSchema", rs.getString("to_schema"));
-                item.put("toTable", rs.getString("to_table"));
+                item.put("toSchema", toSchema);
+                item.put("toTable", toTable);
                 item.put("toColumn", rs.getString("to_column"));
                 relations.add(item);
             }

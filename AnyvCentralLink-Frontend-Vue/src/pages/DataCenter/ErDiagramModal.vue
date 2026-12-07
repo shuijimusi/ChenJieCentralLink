@@ -83,6 +83,7 @@
           >
             {{ column.pk ? 'PK ' : '' }}{{ column.name
             }}<tspan fill="#9a9aa5" font-size="10.5" dx="6">{{ column.type }}</tspan>
+            <tspan v-if="column.chineseName" fill="#5b7bb2" font-size="10.5" dx="6">{{ column.chineseName }}</tspan>
           </text>
           <text
             v-if="box.extra > 0"
@@ -103,7 +104,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { ReloadOutlined } from '@ant-design/icons-vue';
-import { dataSourceApi, type SchemaGraphResult } from '../../api';
+import { dataSourceApi, type SchemaGraphNode, type SchemaGraphResult } from '../../api';
 
 const NODE_WIDTH = 240;
 const COL_GAP = 120;
@@ -133,7 +134,7 @@ const load = async (silent = false) => {
     graph.value = await dataSourceApi.metadataGraph({
       database: props.database,
       keyword: keyword.value || undefined,
-      limit: 80,
+      limit: 200,
     });
   } catch (error) {
     if (!silent) message.error(`ER 图加载失败：${(error as Error).message}`);
@@ -231,8 +232,14 @@ const edgePaths = computed(() =>
     .filter((item): item is { key: string; path: string; title: string } => Boolean(item)),
 );
 
-const nodeBoxes = computed(() =>
-  (graph.value?.nodes ?? []).flatMap((node) => {
+/** 表头显示「原表名 · 中文别名」，没有别名时只显示表名。 */
+const tableLabel = (node: SchemaGraphNode) => {
+  const alias = node.alias && node.alias !== node.table ? node.alias : '';
+  const text = alias ? `${node.table} · ${alias}` : node.table;
+  return text.length > 26 ? `${text.slice(0, 26)}…` : text;
+};
+
+const nodeBoxes = computed(() => (graph.value?.nodes ?? []).flatMap((node) => {
     const pos = layout.value.positions.get(node.key);
     if (!pos) return [];
     return [
@@ -241,7 +248,7 @@ const nodeBoxes = computed(() =>
         pos,
         visible: node.columns.slice(0, MAX_FIELDS),
         extra: node.columns.length - MAX_FIELDS,
-        label: node.table.length > 24 ? `${node.table.slice(0, 24)}…` : node.table,
+        label: tableLabel(node),
       },
     ];
   }),
