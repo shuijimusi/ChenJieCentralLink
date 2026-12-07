@@ -31,6 +31,20 @@ public class DataFieldPermissionEntity {
     @Column(name = "allowed_roles")
     private String allowedRoles;
 
+    /** Y 表示 allowedRoles 内这些角色可见该字段；空/N 表示不可见。 */
+    @Column(name = "can_view")
+    private String canView;
+
+    /** Y 表示 allowedRoles 内这些角色可编辑该字段；空/N 表示只读。 */
+    @Column(name = "can_edit")
+    private String canEdit;
+
+    /** MANUAL=平台自建（可编辑），KINGDEE / GAOGE=ERP 镜像（同步覆盖）。 */
+    private String source;
+
+    @Column(name = "source_ref")
+    private String sourceRef;
+
     private String note;
     private String updatedAt;
 }

@@ -178,10 +178,6 @@ public class McpRuntimeController {
         if (database == null || table == null) {
             return data;
         }
-        Map<String, Set<String>> rules = permissionService.rulesFor(database, table);
-        if (rules.isEmpty()) {
-            return data;
-        }
         Set<String> roles = permissionService.resolveRoles(userName);
         Set<String> columns = new LinkedHashSet<>();
         for (Object row : rows) {
@@ -193,8 +189,7 @@ public class McpRuntimeController {
         }
         Set<String> hidden = new LinkedHashSet<>();
         for (String column : columns) {
-            Set<String> allowed = rules.get(column.toLowerCase(Locale.ROOT));
-            if (allowed != null && !allowed.isEmpty() && Collections.disjoint(allowed, roles)) {
+            if (!permissionService.fieldVisible(roles, database, table, column)) {
                 hidden.add(column);
             }
         }

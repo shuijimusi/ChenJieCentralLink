@@ -963,6 +963,9 @@ export interface LocalFieldPermission {
   tableName?: string;
   fieldName: string;
   allowedRoles?: string;
+  canView?: string;
+  canEdit?: string;
+  source?: string;
   note?: string;
   updatedAt?: string;
 }
@@ -1405,3 +1408,127 @@ export const connectApi = {
   testBot: (id: number, content?: string) => post<Record<string, unknown>>(`/api/connect/bots/${id}/test`, { content }),
 };
 
+
+/* ------------------------------ 表级 / 操作级权限 + 权限来源模板 ------------------------------ */
+
+export interface TablePermission {
+  id?: string;
+  databaseName?: string;
+  tableName?: string;
+  allowedRoles?: string;
+  canView?: string;
+  canCreate?: string;
+  canUpdate?: string;
+  canDelete?: string;
+  source?: string;
+  sourceRef?: string;
+  note?: string;
+  updatedAt?: string;
+  /** LOCAL=平台自建可编辑；MIRRORED=ERP 同步只读；OPEN=无来源全开放 */
+  mode?: 'LOCAL' | 'MIRRORED' | 'OPEN' | string;
+  editable?: boolean;
+}
+
+export interface TablePermissionPage {
+  rows: TablePermission[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface PermissionProfile {
+  id: string;
+  brand: string;
+  connectionId?: string;
+  databaseName: string;
+  status: 'DETECTED' | 'CONFIRMED' | 'FAILED' | string;
+  confidence?: number;
+  mappingJson?: string;
+  findingsJson?: string;
+  note?: string;
+  updatedAt?: string;
+}
+
+export interface PermissionDetectResult {
+  connectionId: string;
+  connectionName: string;
+  database: string;
+  brand: string;
+  status: string;
+  confidence?: number;
+  message?: string;
+  mapping?: Record<string, unknown>;
+  findings?: string[];
+  profileId?: string;
+  note?: string;
+}
+
+export interface PermissionSyncResult {
+  brand: string;
+  database: string;
+  connectionName: string;
+  roles?: number;
+  tables?: number;
+  tableAdded?: number;
+  tableUpdated?: number;
+  tableRemoved?: number;
+  fields?: number;
+  fieldAdded?: number;
+  fieldUpdated?: number;
+  fieldRemoved?: number;
+  pendingOperations?: Array<{ operation: string; count: number }>;
+  pendingOperationCount?: number;
+  profileStatus?: string;
+  syncedAt?: string;
+  note?: string;
+}
+
+export interface PermissionCheckResult {
+  database: string;
+  table: string;
+  username: string;
+  codes: string[];
+  roles: string[];
+  unrestricted: boolean;
+  mode: string;
+  actions: Record<string, boolean>;
+}
+
+export const tablePermissionApi = {
+  list: (params: {
+    database?: string;
+    table?: string;
+    keyword?: string;
+    source?: string;
+    page?: number;
+    pageSize?: number;
+  }) => get<TablePermissionPage>(`/api/data-table-permissions${qs(params)}`),
+  save: (database: string, table: string, items: TablePermission[]) =>
+    post<TablePermission[]>(`/api/data-table-permissions/batch${qs({ database, table })}`, items),
+  remove: (id: string) => del<void>(`/api/data-table-permissions/${id}`),
+  check: (params: { database: string; table: string; username?: string }) =>
+    get<PermissionCheckResult>(`/api/data-permissions/check${qs(params)}`),
+  identity: (username: string) =>
+    get<{ username: string; codes: string[]; roles: string[] }>(
+      `/api/data-permissions/identity${qs({ username })}`,
+    ),
+  syncKingdee: (connectionId?: string) =>
+    post<PermissionSyncResult>(`/api/data-permissions/sync/kingdee${qs({ connectionId })}`),
+  syncGaoge: (connectionId?: string) =>
+    post<PermissionSyncResult>(`/api/data-permissions/sync/gaoge${qs({ connectionId })}`),
+};
+
+export const permissionProfileApi = {
+  list: () => get<PermissionProfile[]>('/api/permission-profiles'),
+  detect: (connectionId: string) =>
+    post<PermissionDetectResult>(`/api/permission-profiles/detect${qs({ connectionId })}`),
+  save: (body: {
+    brand: string;
+    databaseName: string;
+    connectionId?: string;
+    status?: string;
+    confidence?: number;
+    mappingJson: string;
+    note?: string;
+  }) => post<PermissionProfile>('/api/permission-profiles', body),
+};

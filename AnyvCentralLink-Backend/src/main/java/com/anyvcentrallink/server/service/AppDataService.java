@@ -54,6 +54,8 @@ import java.util.regex.Pattern;
 public class AppDataService {
 
     public static final String SELF_CONNECTION_ID = "conn-platform-self";
+    /** 应用数据表的权限键：自建表统一挂在 custom 库下，可用 data_permission_sources 映射到原始 ERP 表。 */
+    public static final String CUSTOM_DATABASE = "custom";
     static final int PAGE_SIZE_MAX = 100;
     static final int SNAPSHOT_LIMIT = 5000;
 
@@ -75,6 +77,7 @@ public class AppDataService {
     private final SubscriptionSyncService subscriptionSyncService;
     private final CustomTableService customTableService;
     private final AuditLogRepository auditLogRepository;
+    private final DataPermissionService permissionService;
     private final JdbcTemplate jdbc;
 
     /* ------------------------------ 对外 ------------------------------ */
@@ -102,6 +105,7 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "list", user);
+        requireTable(user, resource, DataPermissionService.Action.VIEW);
 
         ReadResult read = readRows(app, resource, user, params);
         int page = Math.max(intParam(params.get("page"), 1), 1);
@@ -127,6 +131,7 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "detail", user);
+        requireTable(user, resource, DataPermissionService.Action.VIEW);
         ReadResult read = readRows(app, resource, user, Map.of());
         for (Map<String, Object> row : read.rows) {
             if (id.equalsIgnoreCase(String.valueOf(row.get(primaryKey(resource))))) {
@@ -141,13 +146,14 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "create", user);
+        requireTable(user, resource, DataPermissionService.Action.CREATE);
         guard(app, resource, SqlTypes.INSERT);
         long start = System.currentTimeMillis();
 
         String table = manifestService.tableOf(resource);
         CustomTableEntity entity = requireCustomTable(table);
         Set<String> actual = actualColumns(entity);
-        List<String> editFields = writableFields(resource, user, actual);
+        List<String> editFields = writableFields(resource, user, actual, table);
         Map<String, Object> values = new LinkedHashMap<>();
         for (String field : editFields) {
             if (body.containsKey(field)) {
@@ -197,6 +203,7 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "update", user);
+        requireTable(user, resource, DataPermissionService.Action.UPDATE);
         guard(app, resource, SqlTypes.UPDATE);
         long start = System.currentTimeMillis();
 
@@ -216,7 +223,7 @@ public class AppDataService {
             }
         }
 
-        List<String> editFields = writableFields(resource, user, actual);
+        List<String> editFields = writableFields(resource, user, actual, table);
         Map<String, Object> values = new LinkedHashMap<>();
         for (String field : editFields) {
             if (body.containsKey(field)) {
@@ -259,6 +266,7 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "delete", user);
+        requireTable(user, resource, DataPermissionService.Action.DELETE);
         guard(app, resource, SqlTypes.DELETE);
         long start = System.currentTimeMillis();
 
@@ -292,6 +300,7 @@ public class AppDataService {
         JsonNode resource = manifestService.requireResource(app, resourceKey, !preview);
         UserEntity user = requireUser();
         authService.require(resource, "export", user);
+        requireTable(user, resource, DataPermissionService.Action.VIEW);
         ReadResult read = readRows(app, resource, user, params);
         StringBuilder csv = new StringBuilder("\uFEFF");
         List<String> names = new ArrayList<>();
@@ -422,10 +431,14 @@ public class AppDataService {
         PklService.PklData data = readSnapshot(resource, database, table);
 
         List<String> listFields = manifestService.listOf(resource, "listFields");
+        Set<String> roles = permissionService.resolveRoles(user.getUsername());
         List<String> visible = new ArrayList<>();
         List<Map<String, Object>> columns = new ArrayList<>();
         for (String field : listFields) {
             if (!authService.visible(resource, field, user)) {
+                continue;
+            }
+            if (!permissionService.fieldVisible(roles, CUSTOM_DATABASE, table, field)) {
                 continue;
             }
             visible.add(field);
@@ -579,13 +592,21 @@ public class AppDataService {
         }
     }
 
-    private List<String> writableFields(JsonNode resource, UserEntity user, Set<String> actual) {
+    private void requireTable(UserEntity user, JsonNode resource, DataPermissionService.Action action) {
+        String table = manifestService.tableOf(resource);
+        Set<String> roles = permissionService.resolveRoles(user.getUsername());
+        permissionService.require(roles, CUSTOM_DATABASE, table, action);
+    }
+
+    private List<String> writableFields(JsonNode resource, UserEntity user, Set<String> actual, String table) {
         List<String> result = new ArrayList<>();
+        Set<String> roles = permissionService.resolveRoles(user.getUsername());
         for (String field : manifestService.listOf(resource, "editFields")) {
             if (!actual.contains(field) && !containsIgnoreCase(actual, field)) {
                 continue;
             }
-            if (authService.writable(resource, field, user)) {
+            if (authService.writable(resource, field, user)
+                    && permissionService.fieldEditable(roles, CUSTOM_DATABASE, table, field)) {
                 result.add(field);
             }
         }

@@ -141,6 +141,11 @@ public class SystemToolService {
             tables = catalogService.search(keyword, 5);
         }
 
+        // 表级权限：无权查看的表不出现在技能结果/候选里，只回报被拦截的数量
+        List<String> blockedTables = new ArrayList<>();
+        tables = filterVisibleTables(tables, roles, blockedTables);
+        suggested = filterVisibleTables(suggested, roles, blockedTables);
+
         // 技能返回不完善：关键词搜到技能外的新表 → 明确提示；带 reason 才写回技能（有守卫）
         Map<String, Object> optimized = null;
         if (!suggested.isEmpty() && !reason.isEmpty()) {
@@ -194,12 +199,35 @@ public class SystemToolService {
         result.put("syncing", syncing);
         result.put("warnings", warnings);
         result.put("hiddenFields", hiddenReport);
+        if (!blockedTables.isEmpty()) {
+            result.put("blockedTables", blockedTables);
+        }
         if (optimized != null) {
             result.put("skillOptimized", optimized);
         }
         result.put("sessionId", sessionId == null ? "" : sessionId);
         result.put("hint", searchHint(matched, tables, suggested, reason));
+        if (tables.isEmpty() && suggested.isEmpty() && !blockedTables.isEmpty()) {
+            result.put("hint", "命中 " + blockedTables.size() + " 张表，但当前角色没有查看权限："
+                    + String.join("、", blockedTables) + "。如需开通，请联系管理员在「权限管理 → 表权限」里授权。");
+        }
         return result;
+    }
+
+    private List<SystemCatalogService.TableHit> filterVisibleTables(List<SystemCatalogService.TableHit> hits,
+                                                                   Set<String> roles, List<String> blocked) {
+        if (hits == null || hits.isEmpty() || roles.isEmpty()) {
+            return hits == null ? new ArrayList<>() : hits;
+        }
+        List<SystemCatalogService.TableHit> visible = new ArrayList<>();
+        for (SystemCatalogService.TableHit hit : hits) {
+            if (permissionService.allowed(roles, hit.database(), hit.table(), DataPermissionService.Action.VIEW)) {
+                visible.add(hit);
+            } else {
+                blocked.add(hit.display());
+            }
+        }
+        return visible;
     }
 
     private String searchHint(boolean matched, List<SystemCatalogService.TableHit> tables,
@@ -269,35 +297,25 @@ public class SystemToolService {
         if (unrestricted) {
             return columns;
         }
-        Map<String, Set<String>> rules = permissionService.rulesFor(hit.database(), hit.table());
-        if (rules.isEmpty()) {
-            return columns;
-        }
         List<SystemCatalogService.ColumnInfo> visible = new ArrayList<>();
         for (SystemCatalogService.ColumnInfo column : columns) {
-            Set<String> allowed = rules.get(column.name().toLowerCase(Locale.ROOT));
-            if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
-                continue;
+            if (permissionService.fieldVisible(roles, hit.database(), hit.table(), column.name())) {
+                visible.add(column);
             }
-            visible.add(column);
         }
         return visible;
     }
 
     private Set<String> hiddenColumnNames(SystemCatalogService.TableHit hit,
                                           Set<String> roles, boolean unrestricted) {
-        Set<String> hidden = new LinkedHashSet<>();
         if (unrestricted) {
-            return hidden;
+            return new LinkedHashSet<>();
         }
-        Map<String, Set<String>> rules = permissionService.rulesFor(hit.database(), hit.table());
+        List<String> names = new ArrayList<>();
         for (SystemCatalogService.ColumnInfo column : catalogService.columns(hit)) {
-            Set<String> allowed = rules.get(column.name().toLowerCase(Locale.ROOT));
-            if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
-                hidden.add(column.name().toLowerCase(Locale.ROOT));
-            }
+            names.add(column.name());
         }
-        return hidden;
+        return permissionService.hiddenFields(hit.database(), hit.table(), roles, names);
     }
 
     /* ============================ 新工具二：fetch_table_data ============================ */
@@ -324,6 +342,10 @@ public class SystemToolService {
 
         Set<String> roles = permissionService.resolveRoles(userName);
         boolean unrestricted = roles.isEmpty();
+        if (!permissionService.allowed(roles, hit.database(), hit.table(), DataPermissionService.Action.VIEW)) {
+            throw new IllegalArgumentException("当前角色无权查看表「" + hit.display()
+                    + "」，请联系管理员在「权限管理 → 表权限」里开通");
+        }
         Materialized materialized = materialize(hit, dir, roles, unrestricted);
         if (!materialized.ready() || materialized.path() == null) {
             Map<String, Object> result = new LinkedHashMap<>();
@@ -751,7 +773,6 @@ public class SystemToolService {
                     continue;
                 }
                 String nodeTable = String.valueOf(node.get("table"));
-                Map<String, Set<String>> rules = permissionService.rulesFor(database, nodeTable);
                 List<Map<String, Object>> visible = new ArrayList<>();
                 Object rawColumns = node.get("columns");
                 if (rawColumns instanceof List<?> columns) {
@@ -760,8 +781,7 @@ public class SystemToolService {
                             continue;
                         }
                         String name = String.valueOf(column.get("name"));
-                        Set<String> allowed = rules.get(name.toLowerCase(Locale.ROOT));
-                        if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
+                        if (!permissionService.fieldVisible(roles, database, nodeTable, name)) {
                             hidden.add(nodeTable + "." + name);
                             continue;
                         }
@@ -814,11 +834,12 @@ public class SystemToolService {
         }
         String mode = params.get("mode") == null ? "append" : String.valueOf(params.get("mode"));
         String primaryKey = params.get("primaryKey") == null ? null : String.valueOf(params.get("primaryKey"));
+        Set<String> roles = permissionService.resolveRoles(userName);
         TableAliasService.Resolved alias = tableAliasService.resolve(database, table);
         String rawTable = alias.rawTable().isEmpty() ? table : alias.rawTable();
-
-        Set<String> roles = permissionService.resolveRoles(userName);
-        Map<String, Set<String>> rules = permissionService.rulesFor(database, rawTable);
+        if (!permissionService.allowed(roles, database, rawTable, DataPermissionService.Action.UPDATE)) {
+            throw new IllegalArgumentException("当前角色无权写入表「" + table + "」");
+        }
         List<String> stripped = new ArrayList<>();
         List<Map<String, Object>> rows = new ArrayList<>();
         List<String> columns = new ArrayList<>();
@@ -829,8 +850,7 @@ public class SystemToolService {
             Map<String, Object> row = new LinkedHashMap<>();
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String key = tableAliasService.toOriginalField(alias, String.valueOf(entry.getKey()));
-                Set<String> allowed = rules.get(key.toLowerCase(Locale.ROOT));
-                if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
+                if (!permissionService.fieldEditable(roles, database, rawTable, key)) {
                     if (!stripped.contains(key)) {
                         stripped.add(key);
                     }

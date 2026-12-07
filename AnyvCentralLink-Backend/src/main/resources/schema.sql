@@ -424,6 +424,61 @@ END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_data_field_permissions_table')
     CREATE INDEX IX_data_field_permissions_table ON dbo.data_field_permissions (database_name, table_name);
 
+-- 字段可见/可编辑权限 + 来源标记（MANUAL=平台自建，KINGDEE/GAOGE=ERP 镜像）
+IF COL_LENGTH(N'dbo.data_field_permissions', N'can_view') IS NULL
+    ALTER TABLE dbo.data_field_permissions ADD can_view NVARCHAR(8) NULL;
+IF COL_LENGTH(N'dbo.data_field_permissions', N'can_edit') IS NULL
+    ALTER TABLE dbo.data_field_permissions ADD can_edit NVARCHAR(8) NULL;
+IF COL_LENGTH(N'dbo.data_field_permissions', N'source') IS NULL
+    ALTER TABLE dbo.data_field_permissions ADD source NVARCHAR(32) NULL;
+IF COL_LENGTH(N'dbo.data_field_permissions', N'source_ref') IS NULL
+    ALTER TABLE dbo.data_field_permissions ADD source_ref NVARCHAR(256) NULL;
+
+-- ============ 表级 / 操作级数据权限（无任何记录 = 全开放） ============
+IF OBJECT_ID(N'dbo.data_table_permissions', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.data_table_permissions (
+        id NVARCHAR(64) NOT NULL CONSTRAINT PK_data_table_permissions PRIMARY KEY,
+        database_name NVARCHAR(128) NULL,
+        table_name NVARCHAR(128) NULL,
+        allowed_roles NVARCHAR(512) NULL,
+        can_view NVARCHAR(8) NULL,
+        can_create NVARCHAR(8) NULL,
+        can_update NVARCHAR(8) NULL,
+        can_delete NVARCHAR(8) NULL,
+        source NVARCHAR(32) NULL,
+        source_ref NVARCHAR(256) NULL,
+        note NVARCHAR(256) NULL,
+        updated_at NVARCHAR(32) NULL
+    )
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_data_table_permissions_table')
+    CREATE INDEX IX_data_table_permissions_table ON dbo.data_table_permissions (database_name, table_name);
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_data_table_permissions_source')
+    CREATE INDEX IX_data_table_permissions_source ON dbo.data_table_permissions (source, source_ref);
+
+-- ============ 权限来源模板（品牌探测器结果 / 模糊词人工确认） ============
+IF OBJECT_ID(N'dbo.permission_profiles', N'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.permission_profiles (
+        id NVARCHAR(64) NOT NULL CONSTRAINT PK_permission_profiles PRIMARY KEY,
+        brand NVARCHAR(64) NULL,
+        connection_id NVARCHAR(64) NULL,
+        database_name NVARCHAR(128) NULL,
+        status NVARCHAR(16) NULL,
+        confidence FLOAT NULL,
+        mapping_json NVARCHAR(MAX) NULL,
+        findings_json NVARCHAR(MAX) NULL,
+        note NVARCHAR(256) NULL,
+        updated_at NVARCHAR(32) NULL
+    )
+END;
+
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_permission_profiles_brand')
+    CREATE INDEX IX_permission_profiles_brand ON dbo.permission_profiles (brand, database_name);
+
 -- 加工表 -> 原始表权限映射：加工表按原始表字段权限过滤
 IF OBJECT_ID(N'dbo.data_permission_sources', N'U') IS NULL
 BEGIN

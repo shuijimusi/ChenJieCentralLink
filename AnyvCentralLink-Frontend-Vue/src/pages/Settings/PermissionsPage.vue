@@ -220,6 +220,172 @@
       </div>
     </div>
 
+    <div v-else-if="tab === 'table'" class="lp-fieldPerm">
+      <div class="lp-fieldPermBar">
+        <span class="lp-filterLabel">库:</span>
+        <a-select
+          v-model:value="tpDatabase"
+          :options="tpDatabaseOptions"
+          style="width: 200px"
+          placeholder="全部库"
+          allow-clear
+          @change="onTpFilter"
+        />
+        <a-input
+          :value="tpKeyword"
+          placeholder="表名 / 角色"
+          allow-clear
+          style="width: 200px"
+          @update:value="(v: string) => (tpKeyword = v)"
+          @press-enter="onTpFilter"
+        />
+        <a-select
+          v-model:value="tpSource"
+          :options="tpSourceOptions"
+          style="width: 140px"
+          placeholder="全部来源"
+          allow-clear
+          @change="onTpFilter"
+        />
+        <a-button size="small" @click="onTpFilter">查询</a-button>
+        <a-tag>{{ tpTotal }} 条规则</a-tag>
+        <div style="margin-left: auto; display: flex; gap: 8px">
+          <a-button size="small" @click="openTpCreate">新增表权限</a-button>
+          <a-button size="small" :loading="tpDetecting" @click="openProfile">权限来源探测</a-button>
+          <a-button size="small" type="primary" :loading="tpSyncing" @click="syncKingdee">同步金蝶</a-button>
+          <a-button size="small" :loading="tpSyncing" @click="syncGaoge">同步高格/MES</a-button>
+        </div>
+      </div>
+
+      <div class="lp-fieldPermBar">
+        <span class="lp-fieldPermHint">
+          表无规则 = 全开放（无来源品牌默认如此）；LOCAL 可编辑、只存本平台；MIRRORED 来自 ERP，只读镜像，同步单向、绝不回写。
+        </span>
+        <span style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+          <span class="lp-filterLabel">身份校验:</span>
+          <a-input v-model:value="tpIdentityInput" size="small" style="width: 140px" placeholder="如 0000_2" />
+          <a-button size="small" @click="checkIdentity">解析角色</a-button>
+          <span v-if="tpIdentityText" class="lp-fieldPermHint">{{ tpIdentityText }}</span>
+        </span>
+      </div>
+
+      <a-table
+        class="lp-table"
+        row-key="id"
+        size="middle"
+        :loading="tpLoading"
+        :pagination="false"
+        :data-source="tpRows"
+        :columns="tpColumns"
+        :scroll="{ x: 1180 }"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'mode'">
+            <a-tag :color="record.mode === 'MIRRORED' ? 'orange' : record.mode === 'LOCAL' ? 'blue' : 'default'">
+              {{ record.mode }}
+            </a-tag>
+          </template>
+          <template v-else-if="column.key === 'flag'">
+            <span :class="record[column.dataIndex] === 'Y' ? '' : 'lp-muted'">
+              {{ record[column.dataIndex] === 'Y' ? '是' : '否' }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'roles'">
+            {{ record.allowedRoles || '所有人' }}
+          </template>
+          <template v-else-if="column.key === 'action'">
+            <a-button type="link" size="small" :disabled="!record.editable" @click="openTpEdit(record)">编辑</a-button>
+            <a-button type="link" size="small" danger :disabled="!record.editable" @click="removeTpRule(record)">
+              删除
+            </a-button>
+          </template>
+        </template>
+        <template #emptyText>暂无表级规则：未配置的表按全开放处理</template>
+      </a-table>
+      <div style="height: 8px" />
+      <TableFooter
+        v-model:page="tpPage"
+        :total="tpTotal"
+        :total-text="`共 ${tpTotal} 项数据`"
+        :page-size="20"
+      />
+
+      <a-modal
+        v-model:open="tpEditOpen"
+        :title="`表权限 · ${tpEditDatabase || '未命名'}.${tpEditTable || '未命名'}`"
+        width="820px"
+        :confirm-loading="tpSaving"
+        @ok="saveTpRules"
+      >
+        <div class="lp-fieldPermBar" style="margin-bottom: 10px">
+          <span class="lp-filterLabel">数据库</span>
+          <a-input v-model:value="tpEditDatabase" size="small" style="width: 190px" :disabled="!tpCreating" />
+          <span class="lp-filterLabel">表名</span>
+          <a-input v-model:value="tpEditTable" size="small" style="width: 190px" :disabled="!tpCreating" />
+        </div>
+        <div
+          v-for="(row, idx) in tpEditRows"
+          :key="idx"
+          style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px"
+        >
+          <a-select
+            mode="tags"
+            :value="roleList(row.allowedRoles)"
+            :options="fpRoleOptions"
+            style="flex: 1"
+            placeholder="角色（留空 = 所有人）"
+            @update:value="(v: string[]) => (row.allowedRoles = v.join(','))"
+          />
+          <a-checkbox :checked="row.canView === 'Y'" @change="(e: any) => (row.canView = e.target.checked ? 'Y' : 'N')">
+            查看
+          </a-checkbox>
+          <a-checkbox :checked="row.canCreate === 'Y'" @change="(e: any) => (row.canCreate = e.target.checked ? 'Y' : 'N')">
+            新增
+          </a-checkbox>
+          <a-checkbox :checked="row.canUpdate === 'Y'" @change="(e: any) => (row.canUpdate = e.target.checked ? 'Y' : 'N')">
+            修改
+          </a-checkbox>
+          <a-checkbox :checked="row.canDelete === 'Y'" @change="(e: any) => (row.canDelete = e.target.checked ? 'Y' : 'N')">
+            删除
+          </a-checkbox>
+          <a-button type="link" size="small" danger @click="tpEditRows.splice(idx, 1)">移除</a-button>
+        </div>
+        <a-button type="dashed" block @click="addTpRow">添加角色规则</a-button>
+        <div class="lp-fieldPermHint" style="margin-top: 10px">
+          同一张表的多行按「并集」生效；表有任何规则后，不在规则里的角色会被拒绝。ERP 同步的行不能在这里改。
+        </div>
+      </a-modal>
+
+      <a-modal v-model:open="tpProfileOpen" title="权限来源探测（品牌模板）" width="860px" :footer="null">
+        <div class="lp-fieldPermBar">
+          <a-select
+            v-model:value="tpProfileConnection"
+            :options="fpConnectionOptions"
+            style="width: 280px"
+            placeholder="选择连接"
+          />
+          <a-button type="primary" :loading="tpDetecting" @click="detectProfile">开始探测</a-button>
+          <a-button :loading="tpProfileSaving" :disabled="!tpProfileMapping" @click="confirmProfile">
+            保存并确认模板
+          </a-button>
+        </div>
+        <div v-if="tpFindings.length" class="lp-fieldPermHint" style="margin-top: 10px">
+          <div v-for="(item, i) in tpFindings" :key="i">· {{ item }}</div>
+        </div>
+        <div v-if="tpDetectNote" class="lp-fieldPermHint" style="margin-top: 6px">{{ tpDetectNote }}</div>
+        <a-textarea
+          v-if="tpProfileMapping"
+          v-model:value="tpProfileMapping"
+          :rows="14"
+          style="margin-top: 10px; font-family: monospace; font-size: 12px"
+        />
+        <div class="lp-fieldPermHint" style="margin-top: 8px">
+          确认前核对：角色列、对象列（高格是操作代号 PROCID）、值语义 DENY/ALLOW；在 objectMap
+          里把操作代号指向表名后重新同步即可落表级规则。确认结果按「品牌 + 库」保存，同系列产品可直接复用。
+        </div>
+      </a-modal>
+    </div>
+
     <div v-else class="lp-tableWrap" style="padding-top: 12px">
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px">
         <span class="lp-filterLabel">字段 / 角色:</span>
@@ -280,7 +446,9 @@ import {
   erpPermissionApi,
   fieldPermissionApi,
   permissionApi,
+  permissionProfileApi,
   roleApi,
+  tablePermissionApi,
   userApi,
   type ConnectionItem,
   type DepartmentItem,
@@ -289,12 +457,14 @@ import {
   type PermissionNode,
   type RoleItem,
   type SourceTableOption,
+  type TablePermission,
   type UserItem,
 } from '../../api';
 
 const tabs = [
   { key: 'quick', label: '权限快捷配置' },
   { key: 'final', label: '用户最终权限' },
+  { key: 'table', label: '表权限' },
   { key: 'field', label: '字段权限' },
   { key: 'erp', label: 'ERP 字段权限' },
 ];
@@ -466,6 +636,25 @@ const fpLocalColumns = [
         },
       }),
   },
+  {
+    title: '可编辑',
+    dataIndex: 'canEdit',
+    width: 110,
+    customRender: ({ text, record }: any) =>
+      h(Select, {
+        size: 'small',
+        style: { width: '100%' },
+        value: text || 'N',
+        options: [
+          { label: '否（只读）', value: 'N' },
+          { label: '是', value: 'Y' },
+        ],
+        'onUpdate:value': (value: string) => {
+          record.canEdit = value;
+          fpRows.value = [...fpRows.value];
+        },
+      }),
+  },
 ];
 
 const isYesFlag = (text: any) =>
@@ -576,6 +765,7 @@ const loadLocalPermissions = async () => {
     fpRows.value = columns.map((column) => ({
       fieldName: column.name,
       allowedRoles: savedMap.get(column.name)?.allowedRoles || '',
+      canEdit: savedMap.get(column.name)?.canEdit || 'N',
       note: savedMap.get(column.name)?.note || '',
     }));
   } catch (error) {
@@ -608,7 +798,13 @@ const saveFieldPermissions = async () => {
     await fieldPermissionApi.saveLocal(
       fpDatabase.value,
       fpLocalTable.value,
-      fpRows.value.map((item) => ({ fieldName: item.fieldName, allowedRoles: item.allowedRoles, note: item.note })),
+      fpRows.value.map((item) => ({
+        fieldName: item.fieldName,
+        allowedRoles: item.allowedRoles,
+        canView: 'Y',
+        canEdit: item.canEdit || 'N',
+        note: item.note,
+      })),
     );
     message.success('字段权限已保存（仅保存在平台库）');
   } catch (error) {
@@ -620,7 +816,289 @@ const saveFieldPermissions = async () => {
 
 watch(tab, () => {
   if (tab.value === 'field') void loadFieldTab();
+  if (tab.value === 'table') void loadTableTab();
 });
+
+/* ------------------------------ 表级权限 / 权限来源（spec190） ------------------------------ */
+
+const tpDatabase = ref('');
+const tpKeyword = ref('');
+const tpSource = ref<string | undefined>(undefined);
+const tpRows = ref<TablePermission[]>([]);
+const tpTotal = ref(0);
+const tpPage = ref(1);
+const tpLoading = ref(false);
+const tpSyncing = ref(false);
+const tpDetecting = ref(false);
+const tpSaving = ref(false);
+const tpIdentityInput = ref('');
+const tpIdentityText = ref('');
+const tpEditOpen = ref(false);
+const tpEditDatabase = ref('');
+const tpEditTable = ref('');
+const tpEditRows = ref<TablePermission[]>([]);
+const tpCreating = ref(false);
+const tpProfileOpen = ref(false);
+const tpProfileConnection = ref('');
+const tpProfileMapping = ref('');
+const tpProfileSaving = ref(false);
+const tpFindings = ref<string[]>([]);
+const tpDetectNote = ref('');
+const tpBrand = ref('');
+const tpProfileDatabase = ref('');
+
+const tpDatabaseOptions = computed(() => {
+  const values = new Set<string>(['custom']);
+  fpConnections.value.forEach((item) => {
+    if (item.database) values.add(item.database);
+  });
+  return [...values].map((value) => ({ label: value, value }));
+});
+
+const tpSourceOptions = [
+  { label: '平台自建 (MANUAL)', value: 'MANUAL' },
+  { label: '金蝶 (KINGDEE)', value: 'KINGDEE' },
+  { label: '高格/MES (GAOGE)', value: 'GAOGE' },
+];
+
+const tpColumns = [
+  { title: '数据库', dataIndex: 'databaseName', width: 150 },
+  { title: '表名', dataIndex: 'tableName', width: 220 },
+  { title: '模式', key: 'mode', width: 110 },
+  { title: '角色', key: 'roles', width: 200 },
+  { title: '查看', dataIndex: 'canView', key: 'flag', width: 70 },
+  { title: '新增', dataIndex: 'canCreate', key: 'flag', width: 70 },
+  { title: '修改', dataIndex: 'canUpdate', key: 'flag', width: 70 },
+  { title: '删除', dataIndex: 'canDelete', key: 'flag', width: 70 },
+  { title: '来源', dataIndex: 'source', width: 110 },
+  { title: '更新时间', dataIndex: 'updatedAt', width: 170 },
+  { title: '操作', key: 'action', width: 130, fixed: 'right' as const },
+];
+
+const roleList = (text?: string) => (text ? text.split(',').filter(Boolean) : []);
+
+const blankRule = (): TablePermission => ({
+  allowedRoles: '',
+  canView: 'Y',
+  canCreate: 'N',
+  canUpdate: 'N',
+  canDelete: 'N',
+});
+
+const loadTableTab = async () => {
+  if (!fpConnections.value.length) {
+    try {
+      const result = await connectionApi.list({ page: 1, pageSize: 100 });
+      fpConnections.value = result.list.filter((item) => item.category !== 'internal');
+      fpConnectionId.value = fpConnectionId.value || fpConnections.value[0]?.id || '';
+    } catch (error) {
+      message.error(`数据源加载失败：${(error as Error).message}`);
+    }
+  }
+  await loadTablePermissions();
+};
+
+const loadTablePermissions = async () => {
+  tpLoading.value = true;
+  try {
+    const data = await tablePermissionApi.list({
+      database: tpDatabase.value || undefined,
+      keyword: tpKeyword.value || undefined,
+      source: tpSource.value || undefined,
+      page: tpPage.value,
+      pageSize: 20,
+    });
+    tpRows.value = data.rows;
+    tpTotal.value = data.total;
+  } catch (error) {
+    message.error(`表权限加载失败：${(error as Error).message}`);
+  } finally {
+    tpLoading.value = false;
+  }
+};
+
+const onTpFilter = () => {
+  if (tpPage.value === 1) {
+    void loadTablePermissions();
+  } else {
+    tpPage.value = 1;
+  }
+};
+
+const openTpCreate = () => {
+  tpCreating.value = true;
+  tpEditDatabase.value = tpDatabase.value || 'custom';
+  tpEditTable.value = '';
+  tpEditRows.value = [blankRule()];
+  tpEditOpen.value = true;
+};
+
+const openTpEdit = async (record: TablePermission) => {
+  tpCreating.value = false;
+  tpEditDatabase.value = record.databaseName || '';
+  tpEditTable.value = record.tableName || '';
+  tpEditRows.value = [];
+  tpEditOpen.value = true;
+  try {
+    const data = await tablePermissionApi.list({
+      database: tpEditDatabase.value,
+      table: tpEditTable.value,
+      pageSize: 200,
+    });
+    tpEditRows.value = data.rows
+      .filter((item) => item.editable)
+      .map((item) => ({
+        allowedRoles: item.allowedRoles,
+        canView: item.canView,
+        canCreate: item.canCreate,
+        canUpdate: item.canUpdate,
+        canDelete: item.canDelete,
+      }));
+    if (!tpEditRows.value.length) tpEditRows.value = [blankRule()];
+  } catch (error) {
+    message.error(`规则加载失败：${(error as Error).message}`);
+  }
+};
+
+const addTpRow = () => {
+  tpEditRows.value = [...tpEditRows.value, blankRule()];
+};
+
+const saveTpRules = async () => {
+  if (!tpEditDatabase.value.trim() || !tpEditTable.value.trim()) {
+    message.warning('请填写数据库与表名');
+    return;
+  }
+  tpSaving.value = true;
+  try {
+    await tablePermissionApi.save(tpEditDatabase.value.trim(), tpEditTable.value.trim(), tpEditRows.value);
+    message.success('表权限已保存（仅保存在平台库，不回写 ERP）');
+    tpEditOpen.value = false;
+    await loadTablePermissions();
+  } catch (error) {
+    message.error(`表权限保存失败：${(error as Error).message}`);
+  } finally {
+    tpSaving.value = false;
+  }
+};
+
+const removeTpRule = async (record: TablePermission) => {
+  if (!record.id) return;
+  try {
+    await tablePermissionApi.remove(record.id);
+    message.success('已删除该规则');
+    await loadTablePermissions();
+  } catch (error) {
+    message.error(`删除失败：${(error as Error).message}`);
+  }
+};
+
+const syncMessage = (title: string, result: any) => {
+  const parts = [
+    `表规则 ${result.tables ?? 0}（新增 ${result.tableAdded ?? 0}，更新 ${result.tableUpdated ?? 0}，删除 ${result.tableRemoved ?? 0}）`,
+    `字段规则 ${result.fields ?? 0}`,
+  ];
+  if (result.pendingOperationCount) {
+    parts.push(`待确认操作代号 ${result.pendingOperationCount} 个`);
+  }
+  message.success(`${title}：${parts.join('，')}`);
+  if (result.note) message.info(result.note);
+};
+
+const syncKingdee = async () => {
+  tpSyncing.value = true;
+  try {
+    const result = await tablePermissionApi.syncKingdee();
+    syncMessage('金蝶权限已同步', result);
+    await loadTablePermissions();
+  } catch (error) {
+    message.error(`金蝶权限同步失败：${(error as Error).message}`);
+  } finally {
+    tpSyncing.value = false;
+  }
+};
+
+const syncGaoge = async () => {
+  tpSyncing.value = true;
+  try {
+    const result = await tablePermissionApi.syncGaoge();
+    syncMessage('高格/MES 权限已同步', result);
+    await loadTablePermissions();
+  } catch (error) {
+    message.error(`高格权限同步失败：${(error as Error).message}`);
+  } finally {
+    tpSyncing.value = false;
+  }
+};
+
+const openProfile = () => {
+  tpProfileOpen.value = true;
+  if (!tpProfileConnection.value) {
+    const matched = fpConnections.value.find((item) => item.database === tpDatabase.value);
+    tpProfileConnection.value = matched?.id || fpConnections.value[0]?.id || '';
+  }
+};
+
+const detectProfile = async () => {
+  if (!tpProfileConnection.value) {
+    message.warning('请先选择连接');
+    return;
+  }
+  tpDetecting.value = true;
+  try {
+    const result = await permissionProfileApi.detect(tpProfileConnection.value);
+    tpFindings.value = result.findings || [];
+    tpDetectNote.value = result.message || result.note || '';
+    tpBrand.value = result.brand || '';
+    tpProfileDatabase.value = result.database || '';
+    tpProfileMapping.value = result.mapping ? JSON.stringify(result.mapping, null, 2) : '';
+  } catch (error) {
+    message.error(`权限来源探测失败：${(error as Error).message}`);
+  } finally {
+    tpDetecting.value = false;
+  }
+};
+
+const confirmProfile = async () => {
+  if (!tpProfileMapping.value.trim()) return;
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(tpProfileMapping.value);
+  } catch {
+    message.error('模板不是合法 JSON');
+    return;
+  }
+  tpProfileSaving.value = true;
+  try {
+    await permissionProfileApi.save({
+      brand: tpBrand.value || String(parsed.brand || 'GAOGE'),
+      databaseName: tpProfileDatabase.value || String(parsed.database || ''),
+      connectionId: tpProfileConnection.value,
+      status: 'CONFIRMED',
+      confidence: 1,
+      mappingJson: JSON.stringify(parsed),
+      note: '人工确认',
+    });
+    message.success('模板已保存并确认，再次同步即按该模板读取');
+  } catch (error) {
+    message.error(`模板保存失败：${(error as Error).message}`);
+  } finally {
+    tpProfileSaving.value = false;
+  }
+};
+
+const checkIdentity = async () => {
+  if (!tpIdentityInput.value.trim()) return;
+  try {
+    const result = await tablePermissionApi.identity(tpIdentityInput.value.trim());
+    const roles = result.roles?.length ? result.roles.join('、') : '无角色（最宽权限）';
+    tpIdentityText.value = `代码 ${result.codes?.join(' / ') || '-'} · 角色 ${roles}`;
+  } catch (error) {
+    message.error(`身份解析失败：${(error as Error).message}`);
+  }
+};
+
+watch(tpPage, () => void loadTablePermissions());
 
 const treeData = computed(() =>
   permissionTree.value.map((module) => ({
@@ -742,5 +1220,9 @@ const erpColumns = [
 .lp-fieldPermMain {
   flex: 1;
   min-width: 0;
+}
+
+.lp-muted {
+  color: rgba(26, 26, 26, 0.35);
 }
 </style>
