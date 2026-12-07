@@ -49,6 +49,16 @@ def _read_df(path):
     return df
 
 
+def _key_series(series):
+    """主键归一化：pkl 里可能因缺失值把整型主键存成 float（5.0），与写入的 5 不一致，
+    统一转成数值字符串再比较，避免同一行被重复追加。"""
+    try:
+        numeric = pd.to_numeric(series, errors="raise").astype("float64")
+        return numeric.map(lambda v: "" if pd.isna(v) else ("%d" % v if float(v).is_integer() else str(v)))
+    except Exception:
+        return series.astype(str).str.strip()
+
+
 def main():
     if len(sys.argv) < 3:
         _dump({"error": "参数不足"})
@@ -98,7 +108,7 @@ def main():
         if os.path.exists(path):
             old_df = _read_df(path)
             if key and key in old_df.columns and key in new_df.columns:
-                old_df = old_df[~old_df[key].isin(new_df[key])]
+                old_df = old_df[~_key_series(old_df[key]).isin(set(_key_series(new_df[key])))]
             df = pd.concat([old_df, new_df], ignore_index=True)
         else:
             df = new_df
@@ -119,7 +129,8 @@ def main():
             return 0
         df = _read_df(path)
         if key in df.columns:
-            df = df[~df[key].isin(keys)]
+            target_keys = set(_key_series(pd.Series(keys)))
+            df = df[~_key_series(df[key]).isin(target_keys)]
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         df.to_pickle(path)
         _dump({"ok": True, "rows": int(len(df))})

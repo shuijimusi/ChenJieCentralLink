@@ -46,6 +46,7 @@ public class RoleController {
         if (body.getName() == null || body.getName().isBlank()) {
             body.setName("新角色");
         }
+        guardAdminRoleName(body.getName());
         if (body.getCode() == null || body.getCode().isBlank()) {
             body.setCode("role_" + System.currentTimeMillis());
         }
@@ -76,9 +77,21 @@ public class RoleController {
     @PutMapping("/{id}")
     public RoleEntity updateById(@PathVariable String id, @RequestBody RoleEntity body) {
         RoleEntity existing = find(id);
+        if (body.getName() != null) {
+            guardAdminRoleName(body.getName());
+        }
         MergeUtil.copyNonNull(body, existing);
         existing.setUpdatedAt(TimeUtil.now());
         return repo.save(existing);
+    }
+
+    /** spec177：管理员是用户标记，不允许再建成角色。 */
+    private static void guardAdminRoleName(String name) {
+        String value = name == null ? "" : name.trim();
+        if ("管理员".equals(value) || "超级管理员".equals(value) || "admin".equalsIgnoreCase(value)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "管理员已改为用户身份标记，不再作为角色；请在用户管理中打开「管理员」开关");
+        }
     }
 
     @DeleteMapping("/{id}")

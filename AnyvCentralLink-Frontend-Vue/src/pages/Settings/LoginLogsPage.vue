@@ -10,7 +10,7 @@
       <button type="button" class="lp-iconBtn" @click="load">⟳ 刷新</button>
       <div class="lp-spacer" />
       <DensitySeg v-model:value="density" />
-      <button type="button" class="lp-iconBtn">⚙ 列设置</button>
+      <ColumnSetting v-model="columnVisible" :options="COLUMN_OPTIONS" />
     </FilterBar>
 
     <div class="lp-tableWrap">
@@ -19,7 +19,7 @@
         row-key="id"
         :size="size"
         :loading="loading"
-        :columns="columns"
+        :columns="visibleColumns"
         :data-source="rows"
         :pagination="false"
         :scroll="{ y: 'calc(100vh - 250px)' }"
@@ -39,6 +39,7 @@ import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
+import ColumnSetting, { type ColumnSettingOption } from '../../components/live/ColumnSetting.vue';
 import { logApi, type LoginLogItem } from '../../api';
 import type { CrudColumn } from '../../components/live/types';
 
@@ -82,6 +83,18 @@ const reset = () => {
   page.value = 1;
 };
 
+/** spec176：列设置（与表格列一一对应，用户名固定显示）。 */
+const COLUMN_OPTIONS: ColumnSettingOption[] = [
+  { key: 'user', label: '用户名', fixed: true },
+  { key: 'realName', label: '真实姓名' },
+  { key: 'loginType', label: '登录方式' },
+  { key: 'ip', label: '登录IP' },
+  { key: 'result', label: '登录结果' },
+  { key: 'time', label: '登录时间' },
+  { key: 'exitTime', label: '退出时间' },
+];
+const columnVisible = ref<Record<string, boolean>>({});
+
 const columns: CrudColumn[] = [
   { title: '用户名', dataIndex: 'user', width: 150 },
   { title: '真实姓名', dataIndex: 'realName', width: 130, render: (v: string) => v || '-' },
@@ -96,6 +109,10 @@ const columns: CrudColumn[] = [
   { title: '登录时间', dataIndex: 'time', width: 190 },
   { title: '退出时间', dataIndex: 'exitTime', width: 190, render: (v: string) => v || '-' },
 ];
+
+const visibleColumns = computed(() =>
+  columns.filter((item) => columnVisible.value[(item as any).key || (item as any).dataIndex] !== false),
+);
 
 onMounted(load);
 watch([page, pageSize], load);

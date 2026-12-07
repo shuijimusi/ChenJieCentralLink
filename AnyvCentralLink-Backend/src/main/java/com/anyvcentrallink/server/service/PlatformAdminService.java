@@ -14,8 +14,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * 平台权限：直接复用用户管理模块的用户表与角色。
- * 内置管理员仅 admin；其他账号在用户管理中被授予「管理员」角色后即成为管理员，可随时收回。
+ * 平台权限：管理员是用户自身的标记（is_admin），不再挂在角色体系上。
+ * 内置 admin 永远保留管理员身份；其他账号在用户管理里打开「管理员」开关即可，可随时收回。
  */
 @Service
 @RequiredArgsConstructor
@@ -23,9 +23,6 @@ public class PlatformAdminService {
 
     /** 内置平台管理员账号，不可移除。 */
     public static final String BUILTIN_ADMIN = "admin";
-
-    /** 用户管理中的管理员角色名（roles 存角色名称）。 */
-    private static final String ADMIN_ROLE = "管理员";
 
     private final UserRepository userRepository;
 
@@ -36,12 +33,14 @@ public class PlatformAdminService {
         return userName == null ? "" : userName.trim();
     }
 
-    private static boolean hasAdminRole(UserEntity user) {
-        if (user == null || user.getRoles() == null) {
+    private static boolean isAdminUser(UserEntity user) {
+        if (user == null) {
             return false;
         }
-        return user.getRoles().stream().anyMatch(role -> role != null
-                && (ADMIN_ROLE.equals(role.trim()) || "admin".equalsIgnoreCase(role.trim())));
+        if (BUILTIN_ADMIN.equalsIgnoreCase(normalize(user.getUsername()))) {
+            return true;
+        }
+        return Boolean.TRUE.equals(user.getAdmin());
     }
 
     public boolean isAdmin(String userName) {
@@ -53,7 +52,7 @@ public class PlatformAdminService {
             return true;
         }
         return userRepository.findFirstByUsername(name)
-                .filter(PlatformAdminService::hasAdminRole)
+                .filter(PlatformAdminService::isAdminUser)
                 .isPresent();
     }
 
@@ -63,14 +62,14 @@ public class PlatformAdminService {
         }
     }
 
-    /** 管理员列表：内置 admin + 用户管理中拥有「管理员」角色的用户。 */
+    /** 管理员列表：内置 admin + 用户管理中打开管理员开关的用户。 */
     public List<AdminView> list() {
         List<AdminView> result = new ArrayList<>();
         LinkedHashSet<String> names = new LinkedHashSet<>();
         result.add(new AdminView(BUILTIN_ADMIN, "系统内置", "-", true));
         names.add(BUILTIN_ADMIN);
         userRepository.findAll().stream()
-                .filter(PlatformAdminService::hasAdminRole)
+                .filter(PlatformAdminService::isAdminUser)
                 .filter(user -> user.getUsername() != null && !user.getUsername().isBlank())
                 .sorted(Comparator.comparing(UserEntity::getUsername, String.CASE_INSENSITIVE_ORDER))
                 .forEach(user -> {
@@ -81,7 +80,7 @@ public class PlatformAdminService {
         return result;
     }
 
-    /** 提升管理员：给用户管理中的用户追加「管理员」角色。 */
+    /** 提升管理员：打开该用户的管理员开关。 */
     @Transactional
     public List<AdminView> add(String userName, String operator) {
         String name = normalize(userName);
@@ -92,17 +91,15 @@ public class PlatformAdminService {
             UserEntity user = userRepository.findFirstByUsername(name)
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                             "用户不存在，请先在「用户管理」中添加该账号"));
-            if (!hasAdminRole(user)) {
-                List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
-                roles.add(ADMIN_ROLE);
-                user.setRoles(roles);
+            if (!Boolean.TRUE.equals(user.getAdmin())) {
+                user.setAdmin(true);
                 userRepository.save(user);
             }
         }
         return list();
     }
 
-    /** 取消管理员：从该用户的角色中移除「管理员」。 */
+    /** 取消管理员：关闭该用户的管理员开关。 */
     @Transactional
     public List<AdminView> remove(String userName, String operator) {
         String name = normalize(userName);
@@ -113,10 +110,7 @@ public class PlatformAdminService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "不能移除自己");
         }
         userRepository.findFirstByUsername(name).ifPresent(user -> {
-            List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
-            roles.removeIf(role -> role != null
-                    && (ADMIN_ROLE.equals(role.trim()) || "admin".equalsIgnoreCase(role.trim())));
-            user.setRoles(roles);
+            user.setAdmin(false);
             userRepository.save(user);
         });
         return list();

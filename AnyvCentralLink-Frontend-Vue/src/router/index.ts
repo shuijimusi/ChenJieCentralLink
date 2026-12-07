@@ -4,6 +4,7 @@ import LoginPage from '../pages/LoginPage.vue';
 import MigratingPage from '../pages/MigratingPage.vue';
 import { ruoyiRoutes } from '../ruoyi/routes';
 import { ensureRuntimeToken, runtimeUserName } from '../runtimeToken';
+import { readToken } from '../utils/tokenStorage';
 
 /**
  * spec110：页面全部按需加载。
@@ -149,10 +150,10 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   if (to.meta.public) return true;
   // spec110/S462：URL 带 UserName 直连平台时，先用 ApiKey 换一份签名 JWT
-  if (!localStorage.getItem('anyvcentrallink-token') && runtimeUserName()) {
+  if (!readToken() && runtimeUserName()) {
     await ensureRuntimeToken();
   }
-  const token = localStorage.getItem('anyvcentrallink-token');
+  const token = readToken();
   if (!token) {
     const query: Record<string, string> = { from: to.fullPath };
     if (runtimeUserName()) query.runtime = '1';

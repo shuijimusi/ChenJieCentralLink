@@ -13,13 +13,14 @@ import { onMounted, ref } from 'vue';
 import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import { themeConfig } from './theme';
 import { systemApi } from './api';
+import { clearToken } from './utils/tokenStorage';
 import InitPage from './pages/Init/InitPage.vue';
 
 /** 未初始化时先进入企业初始化页，完成后进入登录页（对应 React 版 InitGate）。 */
 const state = ref<'loading' | 'init' | 'ready'>('loading');
 
 const onInitDone = () => {
-  localStorage.removeItem('anyvcentrallink-token');
+  clearToken();
   localStorage.removeItem('anyvcentrallink-userName');
   localStorage.removeItem('ZR-Token');
   window.location.replace('/login');

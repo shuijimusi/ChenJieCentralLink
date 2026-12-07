@@ -89,6 +89,16 @@ public class McpService {
                         + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
                         + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"表名，支持原名、字典别名或连接名+别名\"},"
                         + "{\"name\":\"depth\",\"type\":\"number\",\"required\":false,\"description\":\"向外展开的跳数，默认 1，最大 3\"}]");
+        seedSystemTool("app_page_builder", "AI 应用页面生成",
+                "工具四：应用页面一键生成。context 返回标准数据 HTML 骨架与资源/字段/样例；"
+                        + "build 把 AI 产出的单文件 HTML 改造成平台应用页（注入占位符/SDK/权限标记、剥离预览数据）；"
+                        + "validate 只做发布前校验。",
+                "[{\"name\":\"appId\",\"type\":\"string\",\"required\":true,\"description\":\"应用 ID\"},"
+                        + "{\"name\":\"mode\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"context（取上下文）| build（改造 HTML）| validate（只校验）\"},"
+                        + "{\"name\":\"html\",\"type\":\"string\",\"required\":false,\"description\":\"AI 产出的单文件 HTML，mode=build/validate 时必填\"},"
+                        + "{\"name\":\"resourceKey\",\"type\":\"string\",\"required\":false,\"description\":\"要绑定的资源配置 key，默认第一个资源\"},"
+                        + "{\"name\":\"keepPreviewData\",\"type\":\"boolean\",\"required\":false,\"description\":\"是否保留内嵌样例数据，默认 false（发布版会剥离）\"}]");
         try {
             Files.createDirectories(Paths.get(getSetting("mcp.script_dir", defaultScriptDir)));
         } catch (Exception e) {

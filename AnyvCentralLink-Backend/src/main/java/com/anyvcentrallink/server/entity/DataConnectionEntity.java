@@ -50,6 +50,10 @@ public class DataConnectionEntity {
     @Column(name = "sync_mode")
     private String syncMode;
 
+    /** 允许的 SQL 类型：SELECT 固定开启，INSERT/UPDATE/DELETE 可勾选。 */
+    @Column(name = "sql_types")
+    private String sqlTypes;
+
     /** 同步配置（JSON）：采集间隔、变更表保留天数、副本库名、增量字段等。 */
     @Column(name = "sync_options", columnDefinition = "NVARCHAR(MAX)")
     private String syncOptions;

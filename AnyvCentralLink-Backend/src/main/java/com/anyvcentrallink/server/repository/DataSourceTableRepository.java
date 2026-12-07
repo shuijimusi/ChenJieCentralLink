@@ -16,4 +16,6 @@ public interface DataSourceTableRepository
     List<DataSourceTableEntity> findByCdcEnabledTrue();
 
     boolean existsByConnectionIdAndDatabaseNameAndTableName(String connectionId, String databaseName, String tableName);
+
+    long countBySyncStatus(String syncStatus);
 }

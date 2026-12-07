@@ -1,7 +1,9 @@
 package com.anyvcentrallink.server.web;
 
 import com.anyvcentrallink.server.entity.AppEntity;
+import com.anyvcentrallink.server.entity.UserEntity;
 import com.anyvcentrallink.server.service.ApiKeyService;
+import com.anyvcentrallink.server.service.AppAuthService;
 import com.anyvcentrallink.server.service.AppRuntimeService;
 import com.anyvcentrallink.server.service.UserProvisionService;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +33,7 @@ public class AppRuntimeController {
     private final AppRuntimeService runtimeService;
     private final ApiKeyService apiKeyService;
     private final UserProvisionService userProvisionService;
+    private final AppAuthService authService;
 
     @GetMapping("/publish/{route}/{appId}")
     public ResponseEntity<String> render(@PathVariable String route,
@@ -41,13 +44,13 @@ public class AppRuntimeController {
                                          @RequestParam(name = "Name", required = false) String name,
                                          @RequestParam(name = "Department", required = false) String department,
                                          @RequestParam(name = "Role", required = false) String role) {
-        runtimeService.validateParams(userName, name, department, role);
+        String[] identity = resolveIdentity(userName, name, department, role);
         AppEntity app = runtimeService.requirePublished(route, appId);
         String apiKey = StringUtils.hasText(apiKeyHeader) ? apiKeyHeader : apiKeyParam;
         if (!apiKeyService.matches(app.getApiKey(), apiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "ApiKey 不正确或已失效，请使用最近一次发布返回的 ApiKey");
         }
-        return renderApp(app, userName, name, department, role);
+        return renderApp(app, identity[0], identity[1], identity[2], identity[3]);
     }
 
     /**
@@ -63,13 +66,39 @@ public class AppRuntimeController {
                                                  @RequestParam(name = "Name", required = false) String name,
                                                  @RequestParam(name = "Department", required = false) String department,
                                                  @RequestParam(name = "Role", required = false) String role) {
-        runtimeService.validateParams(userName, name, department, role);
+        String[] identity = resolveIdentity(userName, name, department, role);
         AppEntity app = runtimeService.requirePublishedByKey(appKey);
         String apiKey = StringUtils.hasText(apiKeyHeader) ? apiKeyHeader : apiKeyParam;
         if (StringUtils.hasText(apiKey) && !apiKeyService.matches(app.getApiKey(), apiKey)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "ApiKey 不正确或已失效，请使用最近一次发布返回的 ApiKey");
         }
-        return renderApp(app, userName, name, department, role);
+        return renderApp(app, identity[0], identity[1], identity[2], identity[3]);
+    }
+
+    /**
+     * 平台内直接打开发布链接时允许省略身份参数：缺哪个就用当前登录用户补哪个，
+     * 便于发布弹窗里的「外部链接」在浏览器里一键打开；外部系统仍按规范显式传参。
+     */
+    private String[] resolveIdentity(String userName, String name, String department, String role) {
+        if (userName == null || name == null || department == null || role == null) {
+            UserEntity user = authService.currentUser();
+            if (user != null) {
+                if (userName == null) {
+                    userName = user.getUsername();
+                }
+                if (name == null) {
+                    name = StringUtils.hasText(user.getRealname()) ? user.getRealname() : user.getUsername();
+                }
+                if (department == null) {
+                    department = user.getDepartment() == null ? "" : user.getDepartment();
+                }
+                if (role == null) {
+                    role = user.getRoles() == null ? "" : String.join(",", user.getRoles());
+                }
+            }
+        }
+        runtimeService.validateParams(userName, name, department, role);
+        return new String[]{userName, name, department, role};
     }
 
     private ResponseEntity<String> renderApp(AppEntity app, String userName, String name,

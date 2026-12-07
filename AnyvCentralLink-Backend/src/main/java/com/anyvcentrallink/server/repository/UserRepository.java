@@ -11,4 +11,8 @@ public interface UserRepository extends JpaRepository<UserEntity, Integer>, JpaS
     long countByStatus(String status);
 
     Optional<UserEntity> findFirstByUsername(String username);
+
+    Optional<UserEntity> findFirstByRealnameIgnoreCase(String realname);
+
+    boolean existsByUsernameIgnoreCase(String username);
 }

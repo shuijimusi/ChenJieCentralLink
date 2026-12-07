@@ -23,12 +23,12 @@
       <div style="display: flex; align-items: center; padding: 12px 24px 0; gap: 12px">
         <span style="color: rgba(26, 26, 26, 0.8); font-size: 13px">
           授权许可：&nbsp;
-          <span class="lp-link">工作用户 {{ total }}/30</span>
+          <span class="lp-link">工作用户 {{ total }}</span>
         </span>
         <div class="lp-spacer" />
         <button type="button" class="lp-iconBtn" @click="loadUsers">⟳ 刷新</button>
         <DensitySeg v-model:value="density" />
-        <button type="button" class="lp-iconBtn">⚙ 列设置</button>
+        <ColumnSetting v-model="columnVisible" :options="COLUMN_OPTIONS" />
         <a-button type="primary" @click="openCreate">
           <template #icon><PlusOutlined /></template>
           新增
@@ -68,7 +68,7 @@
           row-key="id"
           :size="size"
           :loading="loading"
-          :columns="userColumns"
+          :columns="visibleUserColumns"
           :data-source="users"
           :pagination="false"
           :scroll="{ y: 'calc(100vh - 330px)' }"
@@ -77,29 +77,27 @@
           <template #emptyText><EmptyBlock text="暂无数据" /></template>
           <template #bodyCell="{ column, record }">
             <template v-if="column.key === 'roles'">
-              <span v-if="record.roles && record.roles.length">{{ record.roles.join('、') }}</span>
-              <span v-else class="lp-link" @click="setAdmin(record)">设为管理员</span>
+              <span v-if="displayRoles(record).length">{{ displayRoles(record).join('、') }}</span>
+              <span v-else>-</span>
             </template>
             <template v-else-if="column.key === 'action'">
               <span>
                 <span class="lp-link" @click="openEdit(record)">编辑</span>
-                <span class="lp-opDivider" />
-                <span v-if="record.roles && record.roles.length" style="color: rgba(26, 26, 26, 0.6)">
-                  {{ record.roles.join('、') }}
-                </span>
-                <span v-else class="lp-link" @click="setAdmin(record)">设为管理员</span>
-                <span class="lp-opDivider" />
-                <a-dropdown :trigger="['click']">
-                  <span class="lp-link"><MoreOutlined /> 更多</span>
-                  <template #overlay>
-                    <a-menu @click="(info: any) => onMoreClick(info.key, record)">
-                      <a-menu-item v-if="record.status === 'pending'" key="approve">通过申请</a-menu-item>
-                      <a-menu-item key="reset">重置密码</a-menu-item>
-                      <a-menu-item key="auth">授权</a-menu-item>
-                      <a-menu-item key="delete" danger>移除</a-menu-item>
-                    </a-menu>
-                  </template>
-                </a-dropdown>
+                <!-- spec182：自己账号那一行不给「⋯ 更多」，避免误操作/自删 -->
+                <template v-if="!isSelf(record)">
+                  <span class="lp-opDivider" />
+                  <a-dropdown :trigger="['click']">
+                    <span class="lp-link"><MoreOutlined /> 更多</span>
+                    <template #overlay>
+                      <a-menu @click="(info: any) => onMoreClick(info.key, record)">
+                        <a-menu-item v-if="record.status === 'pending'" key="approve">通过申请</a-menu-item>
+                        <a-menu-item key="reset">重置密码</a-menu-item>
+                        <a-menu-item key="auth">{{ record.admin ? '取消授权' : '授权' }}</a-menu-item>
+                        <a-menu-item key="delete" danger>移除</a-menu-item>
+                      </a-menu>
+                    </template>
+                  </a-dropdown>
+                </template>
               </span>
             </template>
           </template>
@@ -241,15 +239,21 @@
           <a-input v-model:value="userForm.email" placeholder="请输入邮箱" />
         </a-form-item>
         <a-form-item label="部门" name="department">
-          <a-select
+          <a-auto-complete
             v-model:value="userForm.department"
             allow-clear
-            placeholder="请选择部门"
+            placeholder="选择或输入部门，不存在会自动新建"
             :options="departmentOptions"
+            :filter-option="filterOption"
           />
         </a-form-item>
         <a-form-item label="角色" name="roles">
-          <a-select v-model:value="userForm.roles" mode="multiple" placeholder="请选择角色" :options="roleNameOptions" />
+          <a-select
+            v-model:value="userForm.roles"
+            mode="tags"
+            placeholder="选择或输入角色，不存在会自动新建"
+            :options="roleNameOptions"
+          />
         </a-form-item>
         <a-form-item label="授权为" name="authorize">
           <a-radio-group v-model:value="userForm.authorize">
@@ -330,23 +334,6 @@
     </a-modal>
 
     <a-modal
-      v-model:open="grantUserOpen"
-      :title="`分配角色/岗位：${grantingUser?.username || ''}`"
-      ok-text="保存"
-      destroy-on-close
-      @ok="submitUserGrant"
-    >
-      <a-form ref="grantFormRef" :model="grantForm" layout="vertical" style="margin-top: 12px">
-        <a-form-item label="角色" name="roles">
-          <a-select v-model:value="grantForm.roles" mode="multiple" placeholder="请选择角色" :options="roleIdOptions" />
-        </a-form-item>
-        <a-form-item label="岗位" name="postIds">
-          <a-select v-model:value="grantForm.postIds" mode="multiple" placeholder="请选择岗位" :options="postOptions" />
-        </a-form-item>
-      </a-form>
-    </a-modal>
-
-    <a-modal
       v-model:open="roleMenuOpen"
       :title="`分配菜单权限：${grantingRole?.name || ''}`"
       :width="640"
@@ -376,6 +363,7 @@ import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
+import ColumnSetting, { type ColumnSettingOption } from '../../components/live/ColumnSetting.vue';
 import {
   departmentApi,
   grantApi,
@@ -383,7 +371,6 @@ import {
   sysApi,
   userApi,
   type DepartmentItem,
-  type GrantUserItem,
   type RoleItem,
   type SysMenuNode,
   type SysPostItem,
@@ -444,8 +431,6 @@ const roleModal = ref(false);
 const editingRole = ref<RoleItem | null>(null);
 const postModal = ref(false);
 const editingPost = ref<SysPostItem | null>(null);
-const grantUserOpen = ref(false);
-const grantingUser = ref<GrantUserItem | null>(null);
 const roleMenuOpen = ref(false);
 const grantingRole = ref<RoleItem | null>(null);
 const checkedMenus = ref<number[]>([]);
@@ -455,21 +440,22 @@ const userForm = reactive<Record<string, any>>({});
 const deptForm = reactive<Record<string, any>>({});
 const roleForm = reactive<Record<string, any>>({});
 const postForm = reactive<Record<string, any>>({});
-const grantForm = reactive<Record<string, any>>({});
 const userFormRef = ref<any>(null);
 const deptFormRef = ref<any>(null);
 const roleFormRef = ref<any>(null);
 const postFormRef = ref<any>(null);
-const grantFormRef = ref<any>(null);
 
 const apiStatus = computed(() =>
   statusFilter.value !== 'all' ? statusFilter.value : authType.value === 'work' ? 'active' : undefined,
 );
 const size = computed(() => (density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle'));
 const departmentOptions = computed(() => departments.value.map((d) => ({ label: d.name, value: d.name })));
-const roleNameOptions = computed(() => roles.value.map((r) => ({ label: r.name, value: r.name })));
-const roleIdOptions = computed(() => roles.value.map((r) => ({ label: r.name, value: r.id })));
-const postOptions = computed(() => posts.value.map((p) => ({ label: p.postName, value: p.postId })));
+/** 部门可输入新名称：下拉按输入内容过滤，保留自由输入（spec177 不存在则后端自动新建）。 */
+const filterOption = (input: string, option: any) =>
+  String(option?.value ?? option?.label ?? '').toLowerCase().includes(String(input || '').toLowerCase());
+// spec177：角色不再承载管理员身份，下拉里不出现「管理员」
+const assignableRoles = computed(() => roles.value.filter((r) => r.name !== '管理员'));
+const roleNameOptions = computed(() => assignableRoles.value.map((r) => ({ label: r.name, value: r.name })));
 const grantTree = computed(() => toGrantTree(menuTree.value));
 
 const confirmPasswordRules = [
@@ -522,7 +508,7 @@ const loadDepartments = async () => {
 const loadRoles = async () => {
   try {
     const [list, grants] = await Promise.all([roleApi.list(), grantApi.roles()]);
-    roles.value = list;
+    roles.value = list.filter((role) => role.name !== '管理员');
     const counts: Record<string, number> = {};
     grants.forEach((item) => {
       counts[item.id] = item.menuIds?.length || 0;
@@ -603,6 +589,8 @@ const submitUser = async () => {
   delete payload.confirmPassword;
   delete payload.authorize;
   delete payload.scope;
+  // spec179：编辑只管资料（姓名/部门/角色等），管理员身份只在「更多 → 授权/取消授权」切换
+  delete payload.admin;
   try {
     if (editing.value) {
       await userApi.update(editing.value.id, payload as Partial<UserItem>);
@@ -617,15 +605,23 @@ const submitUser = async () => {
   }
 };
 
-const setAdmin = async (record: UserItem) => {
+/** spec177：管理员是独立开关，不再通过「管理员」角色授予。 */
+const setAdminFlag = async (record: UserItem, admin: boolean) => {
   try {
-    await userApi.update(record.id, { roles: ['管理员'] });
-    message.success(`已将「${record.username}」设为管理员`);
+    await userApi.update(record.id, { admin });
+    message.success(admin ? `已将「${record.username}」设为管理员` : `已取消「${record.username}」的管理员身份`);
     await loadUsers();
   } catch (error) {
     message.error(`设置失败：${(error as Error).message}`);
   }
 };
+
+/** 角色列只展示业务角色，历史残留的「管理员」不显示。 */
+const displayRoles = (record: UserItem) => (record.roles || []).filter((role) => role !== '管理员');
+
+/** spec182：判断是否为当前登录账号自己的行 */
+const currentUserName = () => (localStorage.getItem('anyvcentrallink-userName') || '').trim().toLowerCase();
+const isSelf = (record: UserItem) => Boolean(record.username) && record.username.trim().toLowerCase() === currentUserName();
 
 const onMoreClick = async (key: string, record: UserItem) => {
   if (key === 'approve') {
@@ -641,7 +637,17 @@ const onMoreClick = async (key: string, record: UserItem) => {
     message.success(`已重置「${record.username}」的密码`);
   }
   if (key === 'auth') {
-    await openUserGrant(record);
+    // spec178：授权/取消授权是管理员设置，只做二次确认，不选角色/岗位（角色、部门在「编辑」里改）
+    const next = !record.admin;
+    Modal.confirm({
+      title: next ? '授权为管理员' : '取消管理员授权',
+      content: next
+        ? `确定将「${record.username}」授权为管理员？管理员拥有全部权限。`
+        : `确定取消「${record.username}」的管理员授权？`,
+      okText: '确定',
+      cancelText: '取消',
+      onOk: () => setAdminFlag(record, next),
+    });
   }
   if (key === 'delete') {
     Modal.confirm({
@@ -752,42 +758,6 @@ const submitRole = async () => {
   }
 };
 
-const openUserGrant = async (record: UserItem) => {
-  try {
-    const grants = await grantApi.users();
-    const grant = grants.find((item) => item.id === record.id);
-    const current: GrantUserItem = {
-      id: record.id,
-      username: record.username,
-      realname: record.realname,
-      roles: grant?.roles || record.roles || [],
-      postIds: grant?.postIds || [],
-    };
-    grantingUser.value = current;
-    resetObj(grantForm);
-    Object.assign(grantForm, { roles: current.roles, postIds: current.postIds });
-    clearValidate(grantFormRef);
-    grantUserOpen.value = true;
-  } catch (error) {
-    message.error(`授权信息加载失败：${(error as Error).message}`);
-  }
-};
-
-const submitUserGrant = async () => {
-  if (!grantingUser.value) return;
-  try {
-    await grantApi.saveUser(grantingUser.value.id, {
-      roles: grantForm.roles || [],
-      postIds: grantForm.postIds || [],
-    });
-    message.success('已保存用户角色/岗位');
-    grantUserOpen.value = false;
-    await loadUsers();
-  } catch (error) {
-    message.error(`保存失败：${(error as Error).message}`);
-  }
-};
-
 const openRoleGrant = async (record: RoleItem) => {
   try {
     const [grants, menuList] = await Promise.all([grantApi.roles(), sysApi.menus()]);
@@ -884,6 +854,18 @@ const handleAdd = () => {
   message.info('扩展属性暂未开放');
 };
 
+/** spec176：列设置（用户名与操作列固定显示）。 */
+const COLUMN_OPTIONS: ColumnSettingOption[] = [
+  { key: 'username', label: '用户名', fixed: true },
+  { key: 'realname', label: '姓名' },
+  { key: 'department', label: '部门' },
+  { key: 'roles', label: '角色' },
+  { key: 'email', label: '邮箱' },
+  { key: 'mobile', label: '手机' },
+  { key: 'action', label: '操作', fixed: true },
+];
+const columnVisible = ref<Record<string, boolean>>({});
+
 const userColumns = [
   {
     title: '用户名',
@@ -898,6 +880,10 @@ const userColumns = [
   { title: '手机', dataIndex: 'mobile', width: 150 },
   { title: '操作', key: 'action', width: 200 },
 ];
+
+const visibleUserColumns = computed(() =>
+  userColumns.filter((item: any) => columnVisible.value[item.key || item.dataIndex] !== false),
+);
 
 const deptColumns = [
   { title: '部门名称', dataIndex: 'name' },

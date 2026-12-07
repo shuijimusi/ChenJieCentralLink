@@ -19,7 +19,7 @@
       <button type="button" class="lp-iconBtn" @click="reload">⟳ 刷新</button>
       <div class="lp-spacer" />
       <DensitySeg v-model:value="density" />
-      <button type="button" class="lp-iconBtn">⚙ 列设置</button>
+      <ColumnSetting v-model="columnVisible" :options="COLUMN_OPTIONS" />
     </FilterBar>
 
     <div v-if="selectedRowKeys.length > 0" style="display: flex; gap: 12px; align-items: center; padding: 0 24px 8px; font-size: 12px">
@@ -34,7 +34,7 @@
         row-key="id"
         :size="size"
         :loading="loading"
-        :columns="columns"
+        :columns="visibleColumns"
         :data-source="pageRows"
         :pagination="false"
         :scroll="{ x: 1050, y: 'calc(100vh - 262px)' }"
@@ -56,6 +56,7 @@ import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
+import ColumnSetting, { type ColumnSettingOption } from '../../components/live/ColumnSetting.vue';
 import { recycleApi, type RecycleItem } from '../../api';
 import type { CrudColumn } from '../../components/live/types';
 
@@ -156,6 +157,17 @@ const clearAll = () => {
   });
 };
 
+/** spec176：列设置（名称固定显示，操作列始终保留）。 */
+const COLUMN_OPTIONS: ColumnSettingOption[] = [
+  { key: 'name', label: '名称', fixed: true },
+  { key: 'creator', label: '创建用户' },
+  { key: 'deletedBy', label: '删除用户' },
+  { key: 'path', label: '路径' },
+  { key: 'deletedAt', label: '删除时间' },
+  { key: 'action', label: '操作', fixed: true },
+];
+const columnVisible = ref<Record<string, boolean>>({});
+
 const columns: CrudColumn[] = [
   {
     title: '名称',
@@ -216,4 +228,8 @@ const columns: CrudColumn[] = [
       ]),
   },
 ];
+const visibleColumns = computed(() =>
+  columns.filter((item) => columnVisible.value[(item as any).key || (item as any).dataIndex] !== false),
+);
+
 </script>

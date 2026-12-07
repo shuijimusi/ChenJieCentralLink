@@ -9,6 +9,8 @@
       <div class="lp-editorActions">
         <a-button @click="closeEditor">返回</a-button>
         <a-button :loading="saving" @click="saveEditing()">保存</a-button>
+        <a-button :disabled="!editing.id" @click="openManifest">数据配置</a-button>
+        <a-button :disabled="!editing.id" @click="openAi">AI 生成</a-button>
         <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">取消发布</a-button>
         <a-button v-else type="primary" @click="publish(editing)">发布</a-button>
       </div>
@@ -26,11 +28,17 @@
         <label class="lp-formLabel"><span class="lp-required">*</span>来源数据库</label>
         <a-select
           style="width: 100%"
-          :value="editing.databaseName || undefined"
-          placeholder="请选择数据源"
+          :value="editingConnectionId"
+          placeholder="请选择数据库连接"
           :options="databaseOptions"
           @change="onDatabaseChange"
-        />
+        >
+          <template #notFoundContent>
+            <div style="padding: 6px 4px; font-size: 12px; color: rgba(26, 26, 26, 0.55)">
+              暂无数据库连接，请先到「系统管理 → 数据库连接」添加
+            </div>
+          </template>
+        </a-select>
 
         <label class="lp-formLabel">描述</label>
         <a-textarea
@@ -105,6 +113,59 @@
       />
       <a-empty v-else description="暂无页面内容" />
     </div>
+
+    <a-modal v-model:open="manifestOpen" title="数据配置（不写代码，全部在这里配）" :width="960" :footer="null">
+      <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap">
+        <a-select
+          v-model:value="manifestTable"
+          style="width: 280px"
+          placeholder="选择自建数据表"
+          :options="manifestTableOptions"
+        />
+        <a-button @click="generateManifest">从自建表生成配置</a-button>
+        <a-button type="primary" :loading="manifestSaving" @click="saveManifest">校验并保存</a-button>
+        <span style="font-size: 12px; color: rgba(26, 26, 26, 0.45)">
+          资源 / 字段 / 动作权限 / 数据范围 / 字段脱敏 / 自定义查询都在这里
+        </span>
+      </div>
+      <a-textarea
+        v-model:value="manifestText"
+        :rows="18"
+        spellcheck="false"
+        style="font-family: ui-monospace, Consolas, monospace; font-size: 12px"
+        placeholder='{"resources":{...},"queries":{...}}'
+      />
+      <div style="margin-top: 8px; font-size: 12px; color: rgba(26, 26, 26, 0.55); line-height: 20px">
+        <div>HTML 文本占位符：{appId}、{appName}、{database}、{apiBase}、{pageSizeMax}、{userName}、{name}、{department}、{role}、{serverTime}</div>
+        <div>SQL 模板参数：:page、:pageSize、:offset、:keyword、:userName、:name、:dept、:roles、:appId、:scope</div>
+        <div>JS 上下文：ANYV.user、ANYV.permissions、ANYV.scope、ANYV.resources、ANYV.api</div>
+      </div>
+    </a-modal>
+
+    <a-modal v-model:open="aiOpen" title="AI 一键生成（MCP 工具 app_page_builder 同源）" :width="1000" :footer="null">
+      <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap">
+        <a-button @click="copyAiPrompt">复制 AI 提示词</a-button>
+        <a-button :loading="aiBuilding" @click="buildAiHtml">校验并改造</a-button>
+        <a-button type="primary" @click="applyAiHtml">应用到页面代码</a-button>
+        <span style="font-size: 12px; color: rgba(26, 26, 26, 0.45)">
+          粘贴 AI 生成的标准数据 HTML（数据内嵌），改造后发布版自动剥离样例数据
+        </span>
+      </div>
+      <a-textarea
+        v-model:value="aiHtml"
+        :rows="14"
+        spellcheck="false"
+        style="font-family: ui-monospace, Consolas, monospace; font-size: 12px"
+        placeholder="粘贴 AI 生成的标准数据 HTML 单文件"
+      />
+      <div v-if="aiResult" style="margin-top: 8px; font-size: 12px; line-height: 20px">
+        <div v-if="aiResult.errors?.length" style="color: #d4380d">错误：{{ aiResult.errors.join('；') }}</div>
+        <div v-if="aiResult.warnings?.length" style="color: #d48806">提示：{{ aiResult.warnings.join('；') }}</div>
+        <div v-if="aiResult.placeholderCoverage" style="color: rgba(26, 26, 26, 0.55)">
+          占位符覆盖：{{ aiResult.placeholderCoverage }}；权限标记：{{ (aiResult.usedPermissions || []).join('、') || '无' }}
+        </div>
+      </div>
+    </a-modal>
   </div>
 
   <PageShell v-else title="应用管理">
@@ -433,7 +494,7 @@
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">绑定数据库</span>
-                <span class="lp-detailValue">{{ detailApp.databaseName || '-' }}</span>
+                <span class="lp-detailValue">{{ connectionNameOf(detailApp) || '-' }}</span>
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">所属目录</span>
@@ -690,6 +751,7 @@ import TechDocDrawer from '../../components/TechDocDrawer.vue';
 import { DEFAULT_HTML } from './appPublishDefaults';
 import {
   appApi,
+  appConfigApi,
   appFolderApi,
   roleApi,
   type AppItem,
@@ -722,6 +784,8 @@ const emptyApp = (): AppItem => ({
   code: '',
   description: '',
   routeName: '',
+  connectionId: '',
+  connectionName: '',
   databaseName: '',
   folder: '',
   htmlContent: DEFAULT_HTML,
@@ -809,7 +873,8 @@ const density = ref('standard');
 const docOpen = ref(false);
 const reloadKey = ref(0);
 const roles = ref<string[]>([]);
-const databases = ref<string[]>([]);
+/** spec181：来源数据库=数据库连接（存连接ID，界面只显示连接名称，连接改名自动跟着变） */
+const connections = ref<{ id: string; name: string; database: string }[]>([]);
 
 const selectedFolder = ref('all');
 const selectedAppKey = ref<string | null>(null);
@@ -893,7 +958,17 @@ const sortedRows = computed(() => {
   if (sortMode.value === 'name') return list.sort((a, b) => byText(a.name, b.name));
   return list;
 });
-const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
+/** spec181：只显示数据库连接名称；值用连接ID，连接改名后引用自动跟着变 */
+const databaseOptions = computed(() => connections.value.map((item) => ({ label: item.name, value: item.id })));
+/** 连接名称：优先用后端解析的 connectionName，其次按连接ID本地解析，最后退回库名（历史数据） */
+const connectionNameOf = (record: any) => {
+  if (record?.connectionName) return record.connectionName;
+  if (record?.connectionId) {
+    const conn = connections.value.find((item) => item.id === record.connectionId);
+    if (conn) return conn.name;
+  }
+  return record?.databaseName || '';
+};
 /** spec151：外部链接只到 /app-publish/app+应用ID；对外地址为完整 URL（含 ApiKey 占位） */
 const publishPrefixOf = (app: AppItem) =>
   app.publishUrl?.split('?')[0] || `${window.location.origin}/app-publish/${app.id}`;
@@ -1036,10 +1111,11 @@ onMounted(() => {
   load();
   loadFolderData();
   document.addEventListener('keydown', onPreviewFullscreenKeydown);
+  // spec181：来源数据库=数据库连接，只显示连接名称，引用记连接ID
   appApi
-    .databases()
-    .then((list) => (databases.value = list))
-    .catch(() => (databases.value = []));
+    .connections()
+    .then((list) => (connections.value = list))
+    .catch(() => (connections.value = []));
   roleApi
     .list()
     .then((list) => (roles.value = list.map((role) => role.name)))
@@ -1530,12 +1606,191 @@ const removeFromDetail = async () => {
   if (await remove(detailApp.value)) detailApp.value = null;
 };
 
+/** 编辑态选中的连接ID：历史应用只有库名时按库名匹配一次 */
+const editingConnectionId = computed(() => {
+  const app = editing.value;
+  if (!app) return undefined;
+  if (app.connectionId) return app.connectionId;
+  const database = app.databaseName;
+  return connections.value.find((item) => item.database === database)?.id;
+});
+
 const patch = (value: Partial<AppItem>) => {
   if (editing.value) editing.value = { ...editing.value, ...value };
 };
 
 const onDatabaseChange = (value: any) => {
-  patch({ databaseName: String(value) });
+  const id = value == null ? '' : String(value);
+  const conn = connections.value.find((item) => item.id === id);
+  // spec181：记住连接ID；库名同时带上，供预览/运行时读 pkl 使用
+  patch({ connectionId: id, connectionName: conn?.name || '', databaseName: conn?.database || '' });
+};
+
+/* ------------------------------ 数据配置（manifest） ------------------------------ */
+const manifestOpen = ref(false);
+const manifestTable = ref<string | undefined>();
+const manifestText = ref('');
+const manifestSaving = ref(false);
+const manifestTables = ref<{ id: string; name: string; description?: string; fields: { name: string; label: string; type: string }[] }[]>([]);
+const manifestTableOptions = computed(() =>
+  manifestTables.value.map((table) => ({ label: table.name, value: table.name })),
+);
+
+const openManifest = async () => {
+  if (!editing.value?.id) return;
+  manifestOpen.value = true;
+  try {
+    const data = await appConfigApi.get(editing.value.id);
+    manifestTables.value = data.tables || [];
+    manifestText.value = JSON.stringify(data.manifest || {}, null, 2);
+    if (!manifestTable.value) manifestTable.value = manifestTables.value[0]?.name;
+  } catch (error) {
+    message.error(`读取配置失败：${(error as Error).message}`);
+  }
+};
+
+/** 从自建表一键生成配置初稿：资源、字段、动作、范围、脱敏都带默认值。 */
+const generateManifest = () => {
+  const table = manifestTables.value.find((item) => item.name === manifestTable.value);
+  if (!table) {
+    message.warning('请先选择自建表');
+    return;
+  }
+  const key = String(table.name).replace(/[^A-Za-z0-9_]/g, '_').toLowerCase() || 'resource';
+  const fields = table.fields.map((field) => field.name);
+  const systemFields = ['id', 'created_at', 'updated_at', 'created_by', 'version', 'deleted', 'dept'];
+  const editFields = fields.filter((field) => !systemFields.includes(field));
+  const manifest = {
+    resources: {
+      [key]: {
+        label: table.description || table.name,
+        table: table.name,
+        storage: 'custom',
+        primaryKey: 'id',
+        softDelete: 'deleted',
+        versionField: 'version',
+        ownerField: 'created_by',
+        deptField: 'dept',
+        listFields: fields,
+        editFields,
+        searchFields: fields.slice(0, Math.min(3, fields.length)),
+        sortFields: ['created_at', 'id'].filter((field) => fields.includes(field)),
+        fields: table.fields.map((field) => ({ name: field.name, label: field.label || field.name, type: field.type || 'string' })),
+        actions: {
+          list: ['*'],
+          detail: ['*'],
+          create: ['管理员'],
+          update: ['管理员'],
+          delete: ['管理员'],
+          export: ['管理员'],
+        },
+        scope: { '*': 'self' },
+        fieldRules: {
+          phone: { visible: ['*'], unmask: ['管理员'], writable: ['管理员'], mask: 'phone' },
+        },
+      },
+    },
+    queries: {},
+  };
+  manifestText.value = JSON.stringify(manifest, null, 2);
+  message.success('已生成配置初稿，可按角色调整后保存');
+};
+
+const saveManifest = async () => {
+  if (!editing.value?.id) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestText.value);
+  } catch {
+    message.error('配置不是合法 JSON');
+    return;
+  }
+  manifestSaving.value = true;
+  try {
+    await appConfigApi.save(editing.value.id, parsed);
+    message.success('配置已保存');
+    manifestOpen.value = false;
+  } catch (error) {
+    message.error(`保存配置失败：${(error as Error).message}`);
+  } finally {
+    manifestSaving.value = false;
+  }
+};
+
+/* ------------------------------ AI 页面生成 ------------------------------ */
+const aiOpen = ref(false);
+const aiHtml = ref('');
+const aiBuilding = ref(false);
+const aiResult = ref<any>(null);
+
+const openAi = () => {
+  if (!editing.value?.id) return;
+  aiOpen.value = true;
+  aiResult.value = null;
+  if (!aiHtml.value) aiHtml.value = editing.value.htmlContent || '';
+};
+
+const copyAiPrompt = async () => {
+  if (!editing.value?.id) return;
+  try {
+    const context = await appConfigApi.context(editing.value.id);
+    const prompt = [
+      '你是数据中台应用页面生成器，只输出一个单文件 HTML，不要解释。',
+      '在下面的标准数据 HTML 骨架基础上改造成当前业务页面，保留 #anyv-data 数据块和 ANYV.api 调用。',
+      '必须遵守：不允许 SQL/表名/账号/ApiKey；按钮加 data-perm="create|update|delete|export"；',
+      '文本占位符只允许 {appId}、{appName}、{database}、{apiBase}、{pageSizeMax}、{userName}、{name}、{department}、{role}、{serverTime}。',
+      '下面是应用上下文（含骨架、资源、字段、样例数据、规则）：',
+      JSON.stringify(context, null, 2),
+    ].join('\n');
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(prompt);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = prompt;
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand('copy');
+      area.remove();
+    }
+    message.success('提示词已复制，粘贴给 AI 即可');
+  } catch (error) {
+    message.error(`生成提示词失败：${(error as Error).message}`);
+  }
+};
+
+const buildAiHtml = async () => {
+  if (!editing.value?.id || !aiHtml.value.trim()) {
+    message.warning('请先粘贴 AI 生成的 HTML');
+    return;
+  }
+  aiBuilding.value = true;
+  try {
+    const result = await appConfigApi.build(editing.value.id, aiHtml.value);
+    aiResult.value = result;
+    if (result.html) aiHtml.value = result.html;
+    if (result.errors?.length) message.error('存在阻断项，请先修复');
+    else message.success('校验通过，已注入 SDK 与占位符');
+  } catch (error) {
+    message.error(`改造失败：${(error as Error).message}`);
+  } finally {
+    aiBuilding.value = false;
+  }
+};
+
+const applyAiHtml = () => {
+  if (!editing.value) return;
+  if (aiResult.value?.errors?.length) {
+    message.error('请先修复阻断项再应用');
+    return;
+  }
+  const html = aiResult.value?.html || aiHtml.value;
+  if (!html.trim()) {
+    message.warning('没有可应用的 HTML');
+    return;
+  }
+  patch({ htmlContent: html });
+  aiOpen.value = false;
+  message.success('已写入页面代码，记得保存并发布');
 };
 
 const saveEditing = async (silent = false): Promise<AppItem | null> => {
@@ -1552,6 +1807,7 @@ const saveEditing = async (silent = false): Promise<AppItem | null> => {
         name: editing.value.name,
         code: editing.value.code || editing.value.name,
         description: editing.value.description,
+        connectionId: editing.value.connectionId,
         databaseName: editing.value.databaseName,
         folder: editing.value.folder || (selectedFolder.value === 'all' ? '' : selectedFolder.value),
         htmlContent: editing.value.htmlContent,
@@ -1563,6 +1819,7 @@ const saveEditing = async (silent = false): Promise<AppItem | null> => {
       saved = await appApi.update(editing.value.id, {
         name: editing.value.name,
         description: editing.value.description,
+        connectionId: editing.value.connectionId,
         databaseName: editing.value.databaseName,
         htmlContent: editing.value.htmlContent,
         previewRows: editing.value.previewRows,
@@ -1760,10 +2017,12 @@ const columns = [
   },
   {
     title: '绑定数据库',
-    dataIndex: 'databaseName',
+    dataIndex: 'connectionName',
     width: 170,
-    customRender: ({ text }: any) =>
-      text || h('span', { style: 'color: rgba(26,26,26,.3)' }, '未选择'),
+    customRender: ({ record }: any) => {
+      const name = connectionNameOf(record);
+      return name || h('span', { style: 'color: rgba(26,26,26,.3)' }, '未选择');
+    },
   },
   {
     title: '状态',

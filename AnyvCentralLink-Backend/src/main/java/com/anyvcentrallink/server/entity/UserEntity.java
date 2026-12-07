@@ -39,6 +39,10 @@ public class UserEntity {
     @Column(name = "roles_json")
     private List<String> roles;
 
+    /** spec177：管理员标记。管理员独立于角色体系，拥有全部权限。 */
+    @Column(name = "is_admin")
+    private Boolean admin;
+
     private String status;
 
     @Column(name = "last_login")

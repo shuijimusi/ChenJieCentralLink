@@ -201,6 +201,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { clearToken } from '../utils/tokenStorage';
 import { useRoute, useRouter } from 'vue-router';
 import { message } from 'ant-design-vue';
 import { CaretDownOutlined, MenuOutlined } from '@ant-design/icons-vue';
@@ -220,6 +221,12 @@ const navRef = ref<HTMLDivElement | null>(null);
 const btnRefs = reactive<Record<string, HTMLButtonElement | null>>({});
 const indicator = reactive({ left: 0, width: 0, visible: false });
 
+// spec177：管理员是用户标记，展示时排在最前；历史残留的「管理员」角色不重复显示
+const roleLabels = computed(() => {
+  const roles = (user.value?.roles || []).filter((role) => role !== '管理员');
+  return user.value?.admin ? ['管理员', ...roles] : roles;
+});
+
 const userRows = computed<[string, string][]>(() => [
   ['组织编码', org.code || '-'],
   ['账号', user.value?.username || '-'],
@@ -227,7 +234,7 @@ const userRows = computed<[string, string][]>(() => [
   ['手机', user.value?.mobile || '-'],
   ['邮箱', user.value?.email || '-'],
   ['部门', user.value?.department || '-'],
-  ['角色', user.value?.roles?.length ? user.value.roles.join('、') : '-'],
+  ['角色', roleLabels.value.length ? roleLabels.value.join('、') : '-'],
 ]);
 
 const activeNav = computed(() => {
@@ -304,7 +311,7 @@ const logout = async () => {
   } catch {
     // 登出接口异常时依然清理本地登录态
   }
-  localStorage.removeItem('anyvcentrallink-token');
+  clearToken();
   localStorage.removeItem('ZR-Token');
   router.replace('/login');
 };

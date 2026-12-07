@@ -30,6 +30,7 @@ public class SystemToolService {
     private final TableAliasService tableAliasService;
     private final SourceTableEnsureService ensureService;
     private final SchemaMetadataService schemaMetadataService;
+    private final AppPageBuilderService pageBuilderService;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
@@ -44,6 +45,17 @@ public class SystemToolService {
         }
         if ("table_relations".equals(toolName)) {
             return tableRelations(params, userName);
+        }
+        if ("app_page_builder".equals(toolName)) {
+            String appId = firstText(params.get("appId"), params.get("app_id"));
+            if (appId.isEmpty()) {
+                throw new IllegalArgumentException("缺少 appId");
+            }
+            String mode = firstText(params.get("mode"));
+            String html = firstText(params.get("html"));
+            String resourceKey = firstText(params.get("resourceKey"), params.get("resource_key"));
+            boolean keep = "true".equalsIgnoreCase(firstText(params.get("keepPreviewData"), params.get("keep_preview_data")));
+            return pageBuilderService.execute(appId, mode.isEmpty() ? "context" : mode, html, resourceKey, keep);
         }
         throw new IllegalArgumentException("未知系统工具: " + toolName);
     }

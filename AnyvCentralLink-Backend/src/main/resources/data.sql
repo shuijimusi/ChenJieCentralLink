@@ -1,9 +1,9 @@
 -- AnyvCentralLink 系统基础数据（角色 / 权限 / 页面可见性，幂等：已存在则跳过）
 -- 企业、人员、业务数据由初始化页面创建，不再预置演示数据。
 
+-- spec177：管理员是用户标记（users.is_admin），不再作为角色预置
 IF NOT EXISTS (SELECT 1 FROM dbo.roles)
 INSERT INTO dbo.roles (id, name, code, description, member_count, permission_count, builtin, updated_at) VALUES
-(N'r1', N'管理员', N'admin', N'拥有系统全部模块与数据权限', 2, 42, 1, N'2026-10-15 15:55:20'),
 (N'r2', N'数据管理员', N'data_admin', N'负责数据中心、ETL 与数据资产的管理', 0, 8, 0, N'2026-10-15 15:55:20'),
 (N'r3', N'应用管理员', N'app_admin', N'管理门户、发布列表与应用授权', 0, 7, 0, N'2026-10-15 15:55:20'),
 (N'r4', N'普通用户', N'member', N'仅可访问被授权的数据与表单', 10, 6, 1, N'2026-10-15 15:55:20'),
@@ -51,9 +51,6 @@ INSERT INTO dbo.permission_items (item_key, module_key, name, code, sort_order) 
 (N'm_op_log', N'm_log', N'审计日志', N'm_op_log', 2),
 (N'm_recycle_bin_view', N'm_recycle_bin', N'回收站管理', N'm_recycle_bin_view', 1),
 (N'm_org_view', N'm_org', N'组织信息', N'm_org_view', 1);
-
-IF NOT EXISTS (SELECT 1 FROM dbo.role_permissions WHERE role_id = N'r1')
-INSERT INTO dbo.role_permissions (role_id, permission_key) SELECT N'r1', module_key FROM dbo.permissions;
 
 IF NOT EXISTS (SELECT 1 FROM dbo.role_permissions WHERE role_id = N'r2')
 INSERT INTO dbo.role_permissions (role_id, permission_key) VALUES

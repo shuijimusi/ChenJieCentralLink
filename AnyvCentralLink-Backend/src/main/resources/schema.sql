@@ -258,15 +258,29 @@ END;
 IF COL_LENGTH(N'dbo.apps', N'folder') IS NULL
     ALTER TABLE dbo.apps ADD folder NVARCHAR(512) NULL;
 
+-- 应用配置清单（资源/字段/动作/数据范围/查询/占位符），编辑态与发布快照分开存
+IF COL_LENGTH(N'dbo.apps', N'manifest_json') IS NULL
+    ALTER TABLE dbo.apps ADD manifest_json NVARCHAR(MAX) NULL;
+IF COL_LENGTH(N'dbo.apps', N'published_manifest_json') IS NULL
+    ALTER TABLE dbo.apps ADD published_manifest_json NVARCHAR(MAX) NULL;
+
 -- 应用 ApiKey：每次发布刷新；已发布状态下禁止改代码
 IF COL_LENGTH(N'dbo.apps', N'api_key') IS NULL
     ALTER TABLE dbo.apps ADD api_key NVARCHAR(64) NULL;
 IF COL_LENGTH(N'dbo.apps', N'api_key_updated_at') IS NULL
     ALTER TABLE dbo.apps ADD api_key_updated_at NVARCHAR(32) NULL;
 
+-- spec181：来源数据库记住「数据库连接ID」，展示时按连接名称（连接改名后自动跟着变）
+IF COL_LENGTH(N'dbo.apps', N'connection_id') IS NULL
+    ALTER TABLE dbo.apps ADD connection_id NVARCHAR(64) NULL;
+
 -- 平台登录密码：默认等于用户名
 IF COL_LENGTH(N'dbo.users', N'password') IS NULL
     ALTER TABLE dbo.users ADD password NVARCHAR(128) NULL;
+
+-- spec177：管理员标记（管理员独立于角色体系，拥有全部权限）
+IF COL_LENGTH(N'dbo.users', N'is_admin') IS NULL
+    ALTER TABLE dbo.users ADD is_admin BIT NULL;
 
 IF OBJECT_ID(N'dbo.app_folders', N'U') IS NULL
 BEGIN
@@ -311,6 +325,9 @@ IF COL_LENGTH(N'dbo.data_connections', N'account_set_code') IS NULL
     ALTER TABLE dbo.data_connections ADD account_set_code NVARCHAR(64) NULL;
 IF COL_LENGTH(N'dbo.data_connections', N'account_set_name') IS NULL
     ALTER TABLE dbo.data_connections ADD account_set_name NVARCHAR(128) NULL;
+-- SQL 类型：SELECT 永远开启；INSERT/UPDATE/DELETE 由连接页勾选后放行
+IF COL_LENGTH(N'dbo.data_connections', N'sql_types') IS NULL
+    ALTER TABLE dbo.data_connections ADD sql_types NVARCHAR(64) NULL;
 
 -- ============ 数据源数据 ============
 IF OBJECT_ID(N'dbo.data_source_tables', N'U') IS NULL

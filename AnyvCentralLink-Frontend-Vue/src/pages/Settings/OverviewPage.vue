@@ -12,7 +12,7 @@
           <span class="lp-statIcon blue"><TeamOutlined /></span>
           <div class="lp-statLabel">成员</div>
           <div class="lp-statValue">{{ stats.users }}</div>
-          <div class="lp-statDetail">工作用户 {{ stats.workUsers }}/{{ stats.seats }}</div>
+          <div class="lp-statDetail">活跃 {{ stats.activeUsers }} · 待审核 {{ stats.pendingUsers }}</div>
         </div>
         <div class="lp-statCard">
           <span class="lp-statIcon purple"><LockOutlined /></span>
@@ -21,16 +21,16 @@
           <div class="lp-statDetail">{{ stats.roles > 0 ? '已配置角色' : '暂无配置角色' }}</div>
         </div>
         <div class="lp-statCard">
-          <span class="lp-statIcon green"><BookOutlined /></span>
-          <div class="lp-statLabel">知识库</div>
-          <div class="lp-statValue">{{ stats.knowledgeBases }}</div>
-          <div class="lp-statDetail">全部就绪</div>
+          <span class="lp-statIcon green"><TableOutlined /></span>
+          <div class="lp-statLabel">数据表</div>
+          <div class="lp-statValue">{{ stats.tables }}</div>
+          <div class="lp-statDetail">已发布应用 {{ stats.published }}</div>
         </div>
         <div class="lp-statCard">
           <span class="lp-statIcon green"><ApiOutlined /></span>
-          <div class="lp-statLabel">AI模型</div>
-          <div class="lp-statValue">{{ stats.aiModels }}</div>
-          <div class="lp-statDetail">全部健康</div>
+          <div class="lp-statLabel">MCP 在线服务</div>
+          <div class="lp-statValue">{{ stats.mcpOnline }}</div>
+          <div class="lp-statDetail">数据库连接 {{ stats.connections }}</div>
         </div>
       </div>
 
@@ -38,10 +38,16 @@
         <div class="lp-panel">
           <div class="lp-panelHeader">
             <span class="lp-panelTitle"><AuditOutlined /> 待办事项</span>
-            <span class="lp-countPill">0</span>
+            <span class="lp-countPill">{{ todoCount }}</span>
           </div>
           <div class="lp-panelBody">
-            <div class="lp-todoList"><EmptyBlock text="暂无待处理事项" /></div>
+            <div v-if="todos.length" class="lp-todoRows">
+              <div v-for="todo in todos" :key="todo.title" class="lp-todoRow" @click="router.push(todo.path)">
+                <span class="lp-todoTitle">{{ todo.title }}</span>
+                <span class="lp-todoCount">{{ todo.count }}</span>
+              </div>
+            </div>
+            <div v-else class="lp-todoList"><EmptyBlock text="暂无待处理事项" /></div>
           </div>
         </div>
 
@@ -89,17 +95,16 @@
 </template>
 
 <script setup lang="ts">
-import { h, onMounted, reactive, ref } from 'vue';
+import { h, computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { message } from 'ant-design-vue';
 import {
   ApiOutlined,
   AuditOutlined,
-  BookOutlined,
   DeleteOutlined,
   LockOutlined,
   PlusOutlined,
-  SafetyOutlined,
+  TableOutlined,
   TeamOutlined,
   UserAddOutlined,
 } from '@ant-design/icons-vue';
@@ -120,12 +125,13 @@ const stats = reactive<OverviewStats>({
   published: 0,
   pendingPublish: 0,
   mcpOnline: 0,
-  knowledgeBases: 0,
-  aiModels: 0,
-  workUsers: 0,
-  seats: 0,
+  failedSync: 0,
+  todos: [],
   recentAudits: [],
 });
+
+const todos = computed(() => stats.todos || []);
+const todoCount = computed(() => todos.value.reduce((sum, item) => sum + (item.count || 0), 0));
 
 const load = () => {
   loading.value = true;
@@ -138,8 +144,8 @@ const load = () => {
 
 const quickActions = [
   { label: '添加用户', icon: UserAddOutlined, path: '/settings/users' },
-  { label: '新建知识库', icon: BookOutlined, path: '/dataspace/knowledge-center/knowledge-base' },
-  { label: '配置水印', icon: SafetyOutlined, path: '/settings/security/watermark' },
+  { label: '新建数据表', icon: TableOutlined, path: '/dataspace/data-center/enterprise-data' },
+  { label: '新增数据库连接', icon: PlusOutlined, path: '/settings/data-connections' },
   { label: '查看审计', icon: AuditOutlined, path: '/settings/logs/audit' },
   { label: '查看回收站', icon: DeleteOutlined, path: '/settings/recycle-bin' },
 ];
@@ -165,3 +171,43 @@ const auditColumns: CrudColumn[] = [
 
 onMounted(load);
 </script>
+
+<style scoped>
+.lp-todoRows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 148px;
+  overflow: auto;
+  padding: 4px 0;
+}
+
+.lp-todoRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--lp-text);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.lp-todoRow:hover {
+  background: var(--lp-bg-hover, #f5f5f5);
+}
+
+.lp-todoCount {
+  min-width: 22px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--lp-bg-layout, #f5f5f5);
+  color: var(--lp-text-secondary, rgba(0, 0, 0, 0.55));
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+</style>

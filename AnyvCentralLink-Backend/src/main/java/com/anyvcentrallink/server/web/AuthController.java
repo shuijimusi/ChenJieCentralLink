@@ -141,7 +141,8 @@ public class AuthController {
         if (user == null) {
             return java.util.List.of();
         }
-        if ("admin".equalsIgnoreCase(user.getUsername())) {
+        // spec177：管理员是用户标记，拥有全部权限
+        if ("admin".equalsIgnoreCase(user.getUsername()) || Boolean.TRUE.equals(user.getAdmin())) {
             return java.util.List.of("*:*:*");
         }
         return jdbcTemplate.queryForList(

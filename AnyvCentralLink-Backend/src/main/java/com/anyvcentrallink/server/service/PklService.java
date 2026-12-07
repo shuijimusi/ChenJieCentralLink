@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -30,6 +31,13 @@ public class PklService {
     private final Path root;
     private final Path scriptDir;
     private final String python;
+
+    /** 读快照缓存：pkl 每次读取都要拉起 python 进程，百人并发下必须命中内存。 */
+    private final Map<String, CachedPkl> cache = new ConcurrentHashMap<>();
+    private final Map<String, Object> readLocks = new ConcurrentHashMap<>();
+
+    private record CachedPkl(long modified, long size, PklData data) {
+    }
 
     public PklService(ObjectMapper objectMapper,
                       @Value("${anyvcentrallink.pkl.root}") String root,
@@ -194,11 +202,39 @@ public class PklService {
     }
 
     public PklData read(Path path, int limit) {
-        Map<String, Object> result = run("read", path.toString(), String.valueOf(Math.max(limit, 0)));
-        if (result == null) {
+        Path absolute = path.toAbsolutePath().normalize();
+        if (!Files.exists(absolute)) {
             return PklData.empty();
         }
-        return toData(result);
+        String key = absolute + "|" + limit;
+        Object lock = readLocks.computeIfAbsent(absolute.toString(), item -> new Object());
+        synchronized (lock) {
+            try {
+                long modified = Files.getLastModifiedTime(absolute).toMillis();
+                long size = Files.size(absolute);
+                CachedPkl cached = cache.get(key);
+                if (cached != null && cached.modified() == modified && cached.size() == size) {
+                    return cached.data();
+                }
+                Map<String, Object> result = run("read", absolute.toString(), String.valueOf(Math.max(limit, 0)));
+                PklData data = result == null ? PklData.empty() : toData(result);
+                cache.put(key, new CachedPkl(modified, size, data));
+                if (cache.size() > 64) {
+                    cache.clear();
+                    cache.put(key, new CachedPkl(modified, size, data));
+                }
+                return data;
+            } catch (IOException e) {
+                log.warn("读取 pkl 快照失败 {}: {}", absolute, e.getMessage());
+                return PklData.empty();
+            }
+        }
+    }
+
+    /** 本服务写入 pkl 后清掉对应缓存，下次读取按新文件重新加载。 */
+    private void invalidate(Path path) {
+        String prefix = path.toAbsolutePath().normalize() + "|";
+        cache.keySet().removeIf(key -> key.startsWith(prefix));
     }
 
     public PklData meta(Path path) {
@@ -220,6 +256,7 @@ public class PklService {
             payload.put("rows", rows);
             objectMapper.writeValue(json.toFile(), payload);
             Map<String, Object> result = run("write", path.toString(), json.toString());
+            invalidate(path);
             return result == null ? 0 : toLong(result.get("rows"));
         } catch (IOException e) {
             throw new IllegalStateException("写入 pkl 失败: " + e.getMessage(), e);
@@ -245,6 +282,7 @@ public class PklService {
             objectMapper.writeValue(json.toFile(), payload);
             Map<String, Object> result = run("append", path.toString(), json.toString(),
                     primaryKey == null ? "" : primaryKey);
+            invalidate(path);
             return result == null ? 0 : toLong(result.get("rows"));
         } catch (IOException e) {
             throw new IllegalStateException("追加 pkl 失败: " + e.getMessage(), e);
@@ -270,6 +308,7 @@ public class PklService {
             objectMapper.writeValue(json.toFile(), payload);
             Map<String, Object> result = run("remove", path.toString(), json.toString(),
                     primaryKey == null ? "" : primaryKey);
+            invalidate(path);
             return result == null ? 0 : toLong(result.get("rows"));
         } catch (IOException e) {
             throw new IllegalStateException("删除 pkl 行失败: " + e.getMessage(), e);

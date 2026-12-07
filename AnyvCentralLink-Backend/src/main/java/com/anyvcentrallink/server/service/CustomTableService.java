@@ -443,6 +443,7 @@ public class CustomTableService {
         conn.setUsername(datasourceUsername);
         conn.setPassword(datasourcePassword);
         conn.setSyncMode(SyncMode.CDC);
+        conn.setSqlTypes(com.anyvcentrallink.server.common.SqlTypes.all());
         conn.setSyncOptions("{\"intervalSeconds\":15,\"retentionDays\":7}");
         conn.setUpdatedAt(TimeUtil.now());
         return connectionRepo.save(conn);

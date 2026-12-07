@@ -68,7 +68,8 @@ public class SystemInitController {
             created.setMobile("");
             created.setEmail("");
             created.setDepartment("");
-            created.setRoles(new ArrayList<>(List.of("管理员")));
+            created.setRoles(new ArrayList<>());
+            created.setAdmin(true);
             created.setStatus("active");
             created.setLastLogin("-");
             created.setCreatedAt(TimeUtil.today());
@@ -124,7 +125,8 @@ public class SystemInitController {
             admin.setMobile("");
             admin.setEmail("");
             admin.setDepartment("");
-            admin.setRoles(new ArrayList<>(List.of("管理员")));
+            admin.setRoles(new ArrayList<>());
+            admin.setAdmin(true);
             admin.setStatus("active");
             admin.setLastLogin("-");
             admin.setCreatedAt(TimeUtil.now());

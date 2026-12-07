@@ -35,6 +35,8 @@ public class ConnectionController {
     private final DataConnectionRepository repo;
     private final JdbcSupport jdbc;
     private final com.anyvcentrallink.server.service.SchemaMetadataService schemaMetadataService;
+    /** spec176：删连接时连带清理它引入的 pkl、数据源数据与企业数据。 */
+    private final com.anyvcentrallink.server.service.ConnectionCleanupService cleanupService;
 
     /** 保存连接后立刻在后台拉取该库的元数据（表名/列名/别名），首轮全量、之后增量。 */
     private void syncMetadataAsync(String connectionId) {
@@ -110,6 +112,8 @@ public class ConnectionController {
                     ? "kingdee" : "database");
         }
         body.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        // SQL 类型：SELECT 写死开启，其余按勾选；没选过时按仅 SELECT 处理
+        body.setSqlTypes(com.anyvcentrallink.server.common.SqlTypes.normalize(body.getSqlTypes()));
         if (body.getCreator() == null) {
             body.setCreator("开发人员");
         }
@@ -142,6 +146,7 @@ public class ConnectionController {
         ensureUniqueName(existing.getName(), existing.getId());
         // 历史连接保存时一律归一到 CDC
         existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        existing.setSqlTypes(com.anyvcentrallink.server.common.SqlTypes.normalize(existing.getSqlTypes()));
         existing.setUpdatedAt(TimeUtil.now());
         DataConnectionEntity saved = repo.save(existing);
         syncMetadataAsync(saved.getId());
@@ -162,13 +167,13 @@ public class ConnectionController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String id) {
-        repo.deleteById(id);
+        cleanupService.deleteCascade(id);
     }
 
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteByQuery(@RequestParam String id) {
-        repo.deleteById(id);
+        cleanupService.deleteCascade(id);
     }
 
     @PostMapping("/{id}/test")

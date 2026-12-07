@@ -1,5 +1,7 @@
 /** 后端 AnyvCentralLink 服务接口封装（单端口 4888 部署，开发态由 vite 代理 /api）。 */
 
+import { readToken } from '../utils/tokenStorage';
+
 export interface PageResult<T> {
   list: T[];
   total: number;
@@ -15,7 +17,7 @@ async function errorMessage(response: Response): Promise<string> {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const token = localStorage.getItem('anyvcentrallink-token');
+  const token = readToken();
   const response = await fetch(url, {
     ...init,
     headers: {
@@ -50,7 +52,7 @@ const del = <T>(url: string) => request<T>(url, { method: 'DELETE' });
 
 /** 文件上传（multipart/form-data），用于 Excel 数据表导入。 */
 async function upload<T>(url: string, form: FormData): Promise<T> {
-  const token = localStorage.getItem('anyvcentrallink-token');
+  const token = readToken();
   const response = await fetch(url, {
     method: 'POST',
     body: form,
@@ -87,9 +89,14 @@ export interface AppItem {
   code: string;
   description: string;
   routeName: string;
+  /** spec181：来源数据库记住连接ID，展示用 connectionName（连接改名自动跟着变）。 */
+  connectionId?: string;
+  connectionName?: string;
   databaseName: string;
   folder?: string;
   htmlContent: string;
+  /** 应用配置清单（资源/字段/动作/数据范围/查询） */
+  manifestJson?: string;
   previewRows: number;
   status: 'draft' | 'published' | 'offline' | string;
   owner: string;
@@ -359,6 +366,8 @@ export interface ConnectionItem {
   syncMode?: string;
   pubsubType?: string;
   syncOptions?: string;
+  /** 允许的 SQL 类型：SELECT 固定开启，INSERT/UPDATE/DELETE 按连接勾选 */
+  sqlTypes?: string;
   /** 账套编码 / 名称：同公司多账套（金华亚虎、罗赛特、泰国亚虎）靠它区分 */
   accountSetCode?: string;
   accountSetName?: string;
@@ -408,6 +417,8 @@ export interface UserItem {
   email: string;
   department: string;
   roles: string[];
+  /** spec177：管理员标记，拥有全部权限，不占用角色。 */
+  admin?: boolean;
   status: string;
   lastLogin: string;
   createdAt: string;
@@ -539,6 +550,12 @@ export interface PermissionNode {
   children?: PermissionNode[];
 }
 
+export interface OverviewTodo {
+  title: string;
+  count: number;
+  path: string;
+}
+
 export interface OverviewStats {
   users: number;
   activeUsers: number;
@@ -549,10 +566,8 @@ export interface OverviewStats {
   published: number;
   pendingPublish: number;
   mcpOnline: number;
-  knowledgeBases: number;
-  aiModels: number;
-  workUsers: number;
-  seats: number;
+  failedSync: number;
+  todos: OverviewTodo[];
   recentAudits?: AuditLogItem[];
   [key: string]: unknown;
 }
@@ -575,6 +590,8 @@ export const appApi = {
   publish: (id: string) => post<AppItem>(`/api/apps/${id}/publish`),
   unpublish: (id: string) => post<AppItem>(`/api/apps/${id}/unpublish`),
   databases: () => get<string[]>('/api/apps/databases'),
+  /** spec181：来源数据库下拉数据（连接ID + 连接名称） */
+  connections: () => get<{ id: string; name: string; database: string }[]>('/api/apps/connections'),
   tables: (database: string) => get<string[]>(`/api/apps/databases/${encodeURIComponent(database)}/tables`),
   tableColumns: (database: string, table: string) =>
     get<{ columns: PklColumn[]; total: number; missing: boolean }>(
@@ -586,6 +603,31 @@ export const appApi = {
   preview: (body: { appId?: string; name?: string; databaseName?: string; htmlContent?: string; previewRows?: number }) =>
     post<string>('/api/apps/preview', body),
   templateUrl: '/api/apps/template',
+};
+
+/** 应用配置与 AI 页面生成（与 MCP 工具 app_page_builder 共用同一套后端逻辑） */
+export const appConfigApi = {
+  get: (id: string) =>
+    get<{
+      manifest: Record<string, unknown>;
+      tables: { id: string; name: string; description?: string; fields: { name: string; label: string; type: string }[] }[];
+      placeholders: { group: string; items: string[] }[];
+      actions: string[];
+    }>(`/api/apps/${id}/config`),
+  save: (id: string, manifest: unknown) =>
+    put<{ ok: boolean; manifest: unknown }>(`/api/apps/${id}/config`, { manifest: JSON.stringify(manifest) }),
+  context: (id: string, resourceKey?: string) =>
+    get<Record<string, any>>(`/api/apps/${id}/page/context${qs({ resourceKey })}`),
+  validate: (id: string, html: string, resourceKey?: string) =>
+    post<{ errors: string[]; warnings: string[]; usedPlaceholders: string[]; usedPermissions: string[]; placeholderCoverage: string }>(
+      `/api/apps/${id}/page/validate`,
+      { html, resourceKey },
+    ),
+  build: (id: string, html: string, resourceKey?: string, keepPreviewData = false) =>
+    post<{ html?: string; errors: string[]; warnings: string[]; usedPlaceholders: string[]; usedPermissions: string[]; placeholderCoverage: string }>(
+      `/api/apps/${id}/page/build`,
+      { html, resourceKey, keepPreviewData },
+    ),
 };
 
 /* ------------------------------ 应用下载管理 ------------------------------ */
@@ -1055,6 +1097,8 @@ export interface AuthUser {
   email?: string;
   department?: string;
   roles?: string[];
+  /** spec177：管理员标记。 */
+  admin?: boolean;
   lastLogin?: string;
   status?: string;
 }

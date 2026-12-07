@@ -7,9 +7,12 @@ import com.anyvcentrallink.server.common.PageableUtil;
 import com.anyvcentrallink.server.common.TimeUtil;
 import com.anyvcentrallink.server.entity.AppEntity;
 import com.anyvcentrallink.server.entity.AppFieldPermissionEntity;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
 import com.anyvcentrallink.server.repository.AppFieldPermissionRepository;
 import com.anyvcentrallink.server.repository.AppRepository;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
 import com.anyvcentrallink.server.service.ApiKeyService;
+import com.anyvcentrallink.server.service.AppManifestService;
 import com.anyvcentrallink.server.service.AppRuntimeService;
 import com.anyvcentrallink.server.service.PklService;
 import lombok.RequiredArgsConstructor;
@@ -47,9 +50,11 @@ public class AppController {
 
     private final AppRepository appRepository;
     private final AppFieldPermissionRepository fieldPermissionRepository;
+    private final DataConnectionRepository connectionRepository;
     private final AppRuntimeService runtimeService;
     private final ApiKeyService apiKeyService;
     private final PklService pklService;
+    private final AppManifestService manifestService;
 
     @GetMapping
     public PageResult<AppEntity> list(@RequestParam(defaultValue = "1") int page,
@@ -70,13 +75,13 @@ public class AppController {
         }
         Page<AppEntity> result = appRepository.findAll(spec,
                 PageableUtil.of(page, pageSize, Sort.by(Sort.Direction.DESC, "updatedAt")));
-        result.getContent().forEach(this::fillPublishUrl);
+        result.getContent().forEach(this::decorate);
         return new PageResult<>(result.getContent(), result.getTotalElements());
     }
 
     @GetMapping("/{id}")
     public AppEntity get(@PathVariable String id) {
-        return fillPublishUrl(find(id));
+        return decorate(find(id));
     }
 
     @PostMapping
@@ -102,7 +107,9 @@ public class AppController {
         body.setCreatedAt(TimeUtil.now());
         body.setUpdatedAt(TimeUtil.now());
         body.setPublishedAt(null);
-        return fillPublishUrl(appRepository.save(body));
+        // spec181：来源数据库按连接ID落库，库名由连接解析后回填
+        applyConnection(body);
+        return decorate(appRepository.save(body));
     }
 
     @PutMapping("/{id}")
@@ -121,7 +128,9 @@ public class AppController {
         existing.setRouteName(existing.getId());
         existing.setCode(existing.getId());
         existing.setUpdatedAt(TimeUtil.now());
-        return fillPublishUrl(appRepository.save(existing));
+        // spec181：连接ID优先，库名由连接解析后回填（连接改名不影响引用）
+        applyConnection(existing);
+        return decorate(appRepository.save(existing));
     }
 
     @DeleteMapping("/{id}")
@@ -140,13 +149,18 @@ public class AppController {
         if (app.getHtmlContent() == null || app.getHtmlContent().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "发布前请先编辑页面内容");
         }
+        // 有配置清单的应用，发布前先校验并生成快照；老应用没有清单时保持原行为
+        if (app.getManifestJson() != null && !app.getManifestJson().isBlank()) {
+            manifestService.validate(app, app.getManifestJson());
+            app.setPublishedManifestJson(app.getManifestJson());
+        }
         app.setStatus("published");
         app.setPublishedAt(TimeUtil.now());
         // 每次发布刷新 ApiKey，客户端请求头必须带这个值
         app.setApiKey(apiKeyService.generate());
         app.setApiKeyUpdatedAt(TimeUtil.now());
         app.setUpdatedAt(TimeUtil.now());
-        return fillPublishUrl(appRepository.save(app));
+        return decorate(appRepository.save(app));
     }
 
     @PostMapping("/{id}/unpublish")
@@ -154,7 +168,7 @@ public class AppController {
         AppEntity app = find(id);
         app.setStatus("offline");
         app.setUpdatedAt(TimeUtil.now());
-        return fillPublishUrl(appRepository.save(app));
+        return decorate(appRepository.save(app));
     }
 
     @GetMapping("/template")
@@ -175,6 +189,30 @@ public class AppController {
     @GetMapping("/databases")
     public List<String> databases() {
         return runtimeService.availableDatabases();
+    }
+
+    /**
+     * spec181：来源数据库下拉改用「数据库连接」——只返回连接ID与连接名称，
+     * 界面按连接名称展示（不显示原库名），连接改名后这里自然跟着变。
+     */
+    @GetMapping("/connections")
+    public List<Map<String, Object>> connections() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (DataConnectionEntity connection : connectionRepository.findAll()) {
+            if ("internal".equalsIgnoreCase(connection.getCategory())) {
+                continue;
+            }
+            if (connection.getDatabase() == null || connection.getDatabase().isBlank()) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", connection.getId());
+            item.put("name", connection.getName());
+            item.put("database", connection.getDatabase());
+            list.add(item);
+        }
+        list.sort((a, b) -> String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name"))));
+        return list;
     }
 
     @GetMapping("/databases/{database}/tables")
@@ -279,9 +317,56 @@ public class AppController {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "应用不存在: " + id));
     }
 
-    private AppEntity fillPublishUrl(AppEntity app) {
+    /** 返回前统一补齐展示字段：连接名称（按连接ID解析）与发布地址。 */
+    private AppEntity decorate(AppEntity app) {
+        fillConnectionName(app);
         app.setPublishUrl(runtimeService.buildPublishUrl(app));
         return app;
+    }
+
+    /** spec181：连接名称实时解析，连接改名后应用侧显示自动跟着变。 */
+    private void fillConnectionName(AppEntity app) {
+        DataConnectionEntity connection = resolveConnection(app);
+        if (connection == null) {
+            app.setConnectionName(null);
+            return;
+        }
+        app.setConnectionName(connection.getName());
+        if (app.getConnectionId() == null || app.getConnectionId().isBlank()) {
+            app.setConnectionId(connection.getId());
+        }
+        if (app.getDatabaseName() == null || app.getDatabaseName().isBlank()) {
+            app.setDatabaseName(connection.getDatabase());
+        }
+    }
+
+    /** 保存时把「连接ID → 连接名称/库名」落到应用上，保证运行时仍能按库名读 pkl。 */
+    private void applyConnection(AppEntity app) {
+        DataConnectionEntity connection = resolveConnection(app);
+        if (connection == null) {
+            return;
+        }
+        app.setConnectionId(connection.getId());
+        app.setDatabaseName(connection.getDatabase());
+    }
+
+    /** 连接ID优先；历史数据只有库名时按库名反查一次（排除平台自建库连接）。 */
+    private DataConnectionEntity resolveConnection(AppEntity app) {
+        if (app.getConnectionId() != null && !app.getConnectionId().isBlank()) {
+            DataConnectionEntity byId = connectionRepository.findById(app.getConnectionId()).orElse(null);
+            if (byId != null) {
+                return byId;
+            }
+        }
+        String database = app.getDatabaseName() == null ? "" : app.getDatabaseName().trim();
+        if (database.isEmpty()) {
+            return null;
+        }
+        return connectionRepository.findAll().stream()
+                .filter(item -> !"internal".equalsIgnoreCase(item.getCategory()))
+                .filter(item -> database.equalsIgnoreCase(item.getDatabase() == null ? "" : item.getDatabase().trim()))
+                .findFirst()
+                .orElse(null);
     }
 
     private String uniqueRoute(String base, String id) {

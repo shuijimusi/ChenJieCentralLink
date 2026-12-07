@@ -75,7 +75,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         if (user.getRoles() != null) {
             user.getRoles().forEach(role -> authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
         }
-        if ("admin".equalsIgnoreCase(user.getUsername())) {
+        if ("admin".equalsIgnoreCase(user.getUsername()) || Boolean.TRUE.equals(user.getAdmin())) {
             authorities.add(new SimpleGrantedAuthority("ROLE_admin"));
         }
         UsernamePasswordAuthenticationToken authentication =

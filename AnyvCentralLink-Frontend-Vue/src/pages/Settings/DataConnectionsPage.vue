@@ -223,6 +223,18 @@
             {{ syncTestResult.message }}
           </div>
         </a-form-item>
+        <a-form-item
+          label="SQL 类型"
+          name="sqlTypes"
+          extra="SELECT 固定开启：首次无 pkl 时走 SELECT 全量，之后统一走 pkl 增量；应用页面的查询不会绕开这条管线。"
+        >
+          <a-checkbox-group v-model:value="form.sqlTypes">
+            <a-checkbox value="SELECT" disabled>SELECT</a-checkbox>
+            <a-checkbox value="INSERT">INSERT</a-checkbox>
+            <a-checkbox value="UPDATE">UPDATE</a-checkbox>
+            <a-checkbox value="DELETE">DELETE</a-checkbox>
+          </a-checkbox-group>
+        </a-form-item>
         <a-form-item label="采集间隔（秒）" name="intervalSeconds">
           <a-input v-model:value="form.intervalSeconds" type="number" :min="1" placeholder="15" />
         </a-form-item>
@@ -515,6 +527,7 @@ const openCreate = () => {
     port: '1433',
     syncMode: 'CDC',
     intervalSeconds: 15,
+    sqlTypes: ['SELECT'],
   });
   modalOpen.value = true;
 };
@@ -527,6 +540,10 @@ const openEdit = (record: ConnectionItem) => {
     ...record,
     ...parseSyncOptions(record),
     syncMode: 'CDC',
+    sqlTypes: String(record.sqlTypes || 'SELECT')
+      .split(',')
+      .map((item) => item.trim().toUpperCase())
+      .filter(Boolean),
   });
   modalOpen.value = true;
 };
@@ -659,6 +676,8 @@ const submit = async () => {
   delete values.pubsubType;
   delete values.configJson;
   values.syncMode = 'CDC';
+  const sqlTypes: string[] = Array.isArray(values.sqlTypes) ? values.sqlTypes : ['SELECT'];
+  values.sqlTypes = Array.from(new Set(['SELECT', ...sqlTypes.map((item: string) => String(item).toUpperCase())])).join(',');
   const payload = {
     ...values,
     category: 'database',

@@ -1877,7 +1877,8 @@ const onSplitDown = (event: PointerEvent) => {
 };
 
 const connectionOptions = computed(() =>
-  connections.value.map((item) => ({ label: `${item.name}（${item.database}）`, value: item.id })),
+  // spec181：只显示数据库连接名称（不显示原库名），引用仍是连接ID
+  connections.value.map((item) => ({ label: item.name, value: item.id })),
 );
 
 const editing = computed<DataTableItem | undefined>(() =>

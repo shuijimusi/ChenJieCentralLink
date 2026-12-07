@@ -431,7 +431,8 @@ const fpSyncing = ref(false);
 const fpSaving = ref(false);
 
 const fpConnectionOptions = computed(() =>
-  fpConnections.value.map((item) => ({ label: `${item.name}（${item.database || '-'}）`, value: item.id })),
+  // spec181：只显示数据库连接名称，引用用连接ID
+  fpConnections.value.map((item) => ({ label: item.name, value: item.id })),
 );
 const fpLocalTableOptions = computed(() => fpLocalTables.value.map((item) => ({ label: item.table, value: item.table })));
 const fpLocalSchema = computed(

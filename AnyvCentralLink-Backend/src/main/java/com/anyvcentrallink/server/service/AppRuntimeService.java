@@ -11,6 +11,7 @@ import com.anyvcentrallink.server.repository.DataConnectionRepository;
 import com.anyvcentrallink.server.repository.DataFieldPermissionRepository;
 import com.anyvcentrallink.server.repository.ErpFieldPermissionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -42,6 +43,8 @@ public class AppRuntimeService {
     private final PklService pklService;
     private final SourceTableEnsureService ensureService;
     private final UserSyncService userSyncService;
+    private final AppManifestService manifestService;
+    private final AppAuthService authService;
     private final ObjectMapper objectMapper;
 
     @Value("${anyvcentrallink.publish.base-url}")
@@ -88,14 +91,20 @@ public class AppRuntimeService {
         return app;
     }
 
+    /**
+     * spec176：来源数据库下拉只列「数据库连接」里的库，口径与数据库连接页一致：
+     * 排除平台自建库（category=internal）与没有库名的连接，不再混入无主的 pkl 目录。
+     */
     public List<String> availableDatabases() {
         Set<String> databases = new LinkedHashSet<>();
         for (DataConnectionEntity connection : connectionRepository.findAll()) {
+            if ("internal".equalsIgnoreCase(connection.getCategory())) {
+                continue;
+            }
             if (connection.getDatabase() != null && !connection.getDatabase().isBlank()) {
                 databases.add(connection.getDatabase().trim());
             }
         }
-        databases.addAll(pklService.listDatabases());
         List<String> list = new ArrayList<>(databases);
         Collections.sort(list);
         return list;
@@ -105,9 +114,23 @@ public class AppRuntimeService {
         return pklService.listTables(database);
     }
 
+    /**
+     * spec181：应用引用的是数据库连接（connectionId），运行时按连接当前配置取库名，
+     * 连接里改了库名，应用无需重存也能跟着走；没有连接ID时退回应用上存的库名。
+     */
+    private String databaseOf(AppEntity app) {
+        if (app.getConnectionId() != null && !app.getConnectionId().isBlank()) {
+            DataConnectionEntity connection = connectionRepository.findById(app.getConnectionId()).orElse(null);
+            if (connection != null && connection.getDatabase() != null && !connection.getDatabase().isBlank()) {
+                return connection.getDatabase().trim();
+            }
+        }
+        return app.getDatabaseName() == null ? "" : app.getDatabaseName();
+    }
+
     public RuntimeData loadData(AppEntity app, String database, String table, String fields,
                                 String userName, String name, String department, String role) {
-        String db = database == null || database.isBlank() ? app.getDatabaseName() : database;
+        String db = database == null || database.isBlank() ? databaseOf(app) : database;
         if (db == null || db.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "未指定数据库");
         }
@@ -147,9 +170,10 @@ public class AppRuntimeService {
         return new RuntimeData(app.getId(), db, table, visibleColumns, rows, hidden, data.total(), data.missing());
     }
 
-    /** 生成运行时 HTML：替换 {database} 等占位符并注入应用上下文。 */
+    /** 生成运行时 HTML：替换占位符并注入应用上下文。 */
     public String renderHtml(AppEntity app, String userName, String name, String department, String role) {
-        userSyncService.sync(userName, name, department, role);
+        com.anyvcentrallink.server.entity.UserEntity current =
+                userSyncService.sync(userName, name, department, role);
         String html = app.getHtmlContent();
         if (html == null || html.isBlank()) {
             html = "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
@@ -157,25 +181,41 @@ public class AppRuntimeService {
                     + "<div style=\"padding:40px;font-family:system-ui\">应用「"
                     + escape(app.getName()) + "」尚未配置页面内容。</div></body></html>";
         }
-        String database = app.getDatabaseName() == null ? "" : app.getDatabaseName();
-        html = html.replace("{database}", database)
-                .replace("{appId}", app.getId())
-                .replace("{appName}", app.getName() == null ? "" : app.getName());
+        String database = databaseOf(app);
+        String apiBase = "/api/apps/" + app.getId();
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put("appId", app.getId());
+        values.put("appName", app.getName() == null ? "" : app.getName());
+        values.put("database", database);
+        values.put("apiBase", apiBase);
+        values.put("pageSizeMax", String.valueOf(resolveLimit(app)));
+        values.put("userName", userName == null ? "" : userName);
+        values.put("name", name == null ? "" : name);
+        values.put("department", department == null ? "" : department);
+        values.put("role", role == null ? "" : role);
+        values.put("serverTime", com.anyvcentrallink.server.common.TimeUtil.now());
+        html = replacePlaceholders(html, values);
 
         Map<String, Object> context = new LinkedHashMap<>();
         context.put("appId", app.getId());
         context.put("appName", app.getName());
         context.put("database", database);
+        context.put("apiBase", apiBase);
+        context.put("pageSizeMax", resolveLimit(app));
         context.put("previewRows", resolveLimit(app));
-        context.put("dataApi", "/api/apps/runtime-data?appId=" + app.getId() + "&database="
-                + urlEncode(database) + "&UserName=" + urlEncode(userName) + "&Name=" + urlEncode(name)
-                + "&Department=" + urlEncode(department) + "&Role=" + urlEncode(role));
+        context.put("dataApi", apiBase + "/data");
+        context.put("preview", !"published".equalsIgnoreCase(app.getStatus()));
         Map<String, Object> user = new LinkedHashMap<>();
         user.put("UserName", userName);
         user.put("Name", name);
         user.put("Department", department);
         user.put("Role", role);
+        user.put("Roles", current == null || current.getRoles() == null ? List.of() : current.getRoles());
+        user.put("IsAdmin", authService.isAdmin(current));
         context.put("user", user);
+        context.put("permissions", permissionsOf(app, current));
+        context.put("scope", scopeOf(app, current));
+        context.put("resources", resourcesOf(app, current));
         String bootstrap;
         try {
             bootstrap = "<script>window.__ANYVCENTRALLINK_APP__ = " + objectMapper.writeValueAsString(context)
@@ -183,12 +223,73 @@ public class AppRuntimeService {
         } catch (Exception e) {
             bootstrap = "<script>window.__ANYVCENTRALLINK_APP__ = {};</script>";
         }
-        if (html.toLowerCase(Locale.ROOT).contains("</head>")) {
-            html = html.replaceFirst("(?i)</head>", bootstrap + "</head>");
+        if (html.toLowerCase(Locale.ROOT).contains("<body")) {
+            // 注入到 body 之后：SDK 与页面脚本都在其后，保证上下文先就绪
+            html = html.replaceFirst("(?is)(<body[^>]*>)", "$1" + java.util.regex.Matcher.quoteReplacement(bootstrap));
+        } else if (html.toLowerCase(Locale.ROOT).contains("</head>")) {
+            html = html.replaceFirst("(?i)</head>", java.util.regex.Matcher.quoteReplacement(bootstrap) + "</head>");
         } else {
             html = bootstrap + html;
         }
         return html;
+    }
+
+    /** 单次替换，避免应用名等值里再含占位符被二次替换。 */
+    private String replacePlaceholders(String html, Map<String, String> values) {
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                "\\{(appId|appName|database|apiBase|pageSizeMax|userName|name|department|role|serverTime)\\}");
+        java.util.regex.Matcher matcher = pattern.matcher(html);
+        StringBuilder out = new StringBuilder();
+        while (matcher.find()) {
+            String value = values.getOrDefault(matcher.group(1), "");
+            matcher.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(escape(value)));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    /** 当前用户在每个资源上允许的动作，页面据此显隐按钮。 */
+    private Map<String, Object> permissionsOf(AppEntity app, com.anyvcentrallink.server.entity.UserEntity user) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        JsonNode manifest = manifestService.load(app, "published".equalsIgnoreCase(app.getStatus()));
+        manifest.path("resources").fields().forEachRemaining(entry -> {
+            Map<String, Object> actions = new LinkedHashMap<>();
+            for (String action : AppManifestService.ACTIONS) {
+                actions.put(action, user == null || authService.can(entry.getValue(), action, user));
+            }
+            result.put(entry.getKey(), actions);
+        });
+        return result;
+    }
+
+    private String scopeOf(AppEntity app, com.anyvcentrallink.server.entity.UserEntity user) {
+        JsonNode manifest = manifestService.load(app, "published".equalsIgnoreCase(app.getStatus()));
+        java.util.Iterator<Map.Entry<String, JsonNode>> iterator = manifest.path("resources").fields();
+        return iterator.hasNext() && user != null ? authService.scope(iterator.next().getValue(), user) : "all";
+    }
+
+    private Map<String, Object> resourcesOf(AppEntity app, com.anyvcentrallink.server.entity.UserEntity user) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        JsonNode manifest = manifestService.load(app, "published".equalsIgnoreCase(app.getStatus()));
+        manifest.path("resources").fields().forEachRemaining(entry -> {
+            JsonNode resource = entry.getValue();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("label", resource.path("label").asText(entry.getKey()));
+            List<Map<String, String>> fields = new ArrayList<>();
+            for (String field : manifestService.listOf(resource, "listFields")) {
+                if (user != null && !authService.visible(resource, field, user)) {
+                    continue;
+                }
+                Map<String, String> column = new LinkedHashMap<>();
+                column.put("name", field);
+                column.put("label", manifestService.labelOf(resource, field));
+                column.put("type", manifestService.typeOf(resource, field));
+                fields.add(column);
+            }
+            item.put("fields", fields);
+            result.put(entry.getKey(), item);
+        });
+        return result;
     }
 
     private int resolveLimit(AppEntity app) {

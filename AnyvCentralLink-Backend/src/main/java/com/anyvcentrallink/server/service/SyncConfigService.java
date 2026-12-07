@@ -2,9 +2,7 @@ package com.anyvcentrallink.server.service;
 
 import com.anyvcentrallink.server.common.TimeUtil;
 import com.anyvcentrallink.server.entity.SyncConfigEntity;
-import com.anyvcentrallink.server.entity.UserEntity;
 import com.anyvcentrallink.server.repository.SyncConfigRepository;
-import com.anyvcentrallink.server.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -25,7 +23,7 @@ import java.util.List;
 public class SyncConfigService {
 
     private final SyncConfigRepository syncConfigRepository;
-    private final UserRepository userRepository;
+    private final UserSyncService userSyncService;
     private final JdbcSupport jdbc;
 
     public SyncConfigEntity run(String id) {
@@ -73,33 +71,11 @@ public class SyncConfigService {
                 if (username == null || username.isBlank()) {
                     continue;
                 }
-                String realName = columnValue(rs, config.getRealnameColumn());
-                String department = columnValue(rs, config.getDepartmentColumn());
-                String role = columnValue(rs, config.getRoleColumn());
-                UserEntity user = userRepository.findFirstByUsername(username.trim()).orElse(null);
-                if (user == null) {
-                    user = new UserEntity();
-                    user.setUsername(username.trim());
-                    user.setRealname(realName == null ? username.trim() : realName);
-                    user.setMobile("");
-                    user.setEmail("");
-                    user.setDepartment(department == null ? "" : department);
-                    user.setRoles(UserSyncService.splitRoles(role));
-                    user.setStatus("active");
-                    user.setLastLogin("-");
-                    user.setCreatedAt(TimeUtil.today());
-                } else {
-                    if (realName != null && !realName.isBlank()) {
-                        user.setRealname(realName);
-                    }
-                    if (department != null && !department.isBlank()) {
-                        user.setDepartment(department);
-                    }
-                    if (role != null && !role.isBlank()) {
-                        user.setRoles(UserSyncService.splitRoles(role));
-                    }
-                }
-                userRepository.save(user);
+                // spec177：与 MCP / 应用入口同一套落地逻辑（完整更新 + 唯一校验 + 部门角色自动新建），
+                // 批量同步不算登录，不改 last_login。
+                userSyncService.sync(username, columnValue(rs, config.getRealnameColumn()),
+                        columnValue(rs, config.getDepartmentColumn()),
+                        columnValue(rs, config.getRoleColumn()), false);
                 updated++;
             }
         }

@@ -27,7 +27,7 @@
             </div>
 
             <div class="lite-login-check">
-              <a-checkbox>
+              <a-checkbox v-model:checked="remember">
                 <span>保持登录</span>
               </a-checkbox>
               <a-dropdown trigger="click">
@@ -62,6 +62,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { message } from 'ant-design-vue';
 import { LockOutlined, UserOutlined } from '@ant-design/icons-vue';
 import { authApi } from '../api';
+import { saveToken } from '../utils/tokenStorage';
 import { setToken } from '@ruoyi/utils/auth';
 import SettingsPopover from '../components/SettingsPopover.vue';
 import '../styles/login-lite.css';
@@ -72,6 +73,8 @@ const loading = ref(false);
 const username = ref('');
 const password = ref('');
 const language = ref(localStorage.getItem('anyvcentrallink-language') || 'zh');
+/** spec176：「保持登录」控制令牌存 localStorage 还是 sessionStorage，默认保持。 */
+const remember = ref(localStorage.getItem('anyvcentrallink-remember') !== '0');
 
 const changeLanguage = (value: string) => {
   language.value = value;
@@ -97,7 +100,8 @@ const submit = async () => {
   loading.value = true;
   try {
     const result = await authApi.login({ username: name, password: password.value });
-    localStorage.setItem('anyvcentrallink-token', result.token);
+    saveToken(result.token, remember.value);
+    localStorage.setItem('anyvcentrallink-remember', remember.value ? '1' : '0');
     localStorage.setItem('anyvcentrallink-userName', result.user.username);
     // spec110：若依 / C# 请求层读 Cookie Admin-Token，这里同步一份同一枚签名 JWT
     setToken(result.token);

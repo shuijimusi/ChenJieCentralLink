@@ -2,9 +2,18 @@ package com.anyvcentrallink.server.config;
 
 import com.anyvcentrallink.server.common.TimeUtil;
 import com.anyvcentrallink.server.entity.AppDownloadEntity;
+import com.anyvcentrallink.server.entity.AppEntity;
+import com.anyvcentrallink.server.entity.DataConnectionEntity;
+import com.anyvcentrallink.server.entity.DepartmentEntity;
+import com.anyvcentrallink.server.entity.RoleEntity;
 import com.anyvcentrallink.server.entity.SystemSettingEntity;
 import com.anyvcentrallink.server.entity.UserEntity;
 import com.anyvcentrallink.server.repository.AppDownloadRepository;
+import com.anyvcentrallink.server.repository.AppRepository;
+import com.anyvcentrallink.server.repository.DataConnectionRepository;
+import com.anyvcentrallink.server.repository.DepartmentRepository;
+import com.anyvcentrallink.server.repository.RolePermissionRepository;
+import com.anyvcentrallink.server.repository.RoleRepository;
 import com.anyvcentrallink.server.repository.SystemSettingRepository;
 import com.anyvcentrallink.server.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -15,6 +24,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 平台默认数据：内置 admin 账号、四个应用下载入口与下载页配置。
@@ -32,12 +42,56 @@ public class PlatformSeedBootstrap implements ApplicationRunner {
     private final UserRepository userRepository;
     private final AppDownloadRepository appDownloadRepository;
     private final SystemSettingRepository settingRepository;
+    private final RoleRepository roleRepository;
+    private final RolePermissionRepository rolePermissionRepository;
+    private final DepartmentRepository departmentRepository;
+    private final AppRepository appRepository;
+    private final DataConnectionRepository connectionRepository;
+
+    /** 历史上代表管理员身份的角色名；spec177 起管理员改为用户标记。 */
+    private static final String ADMIN_ROLE = "管理员";
 
     @Override
+    @org.springframework.transaction.annotation.Transactional
     public void run(ApplicationArguments args) {
         seedAdmin();
+        migrateAdminFlag();
+        backfillAppConnections();
         seedDownloads();
         seedPortalSettings();
+    }
+
+    /**
+     * spec181：历史应用只存了库名，这里按库名回填来源数据库连接ID，
+     * 之后界面统一显示连接名称，连接改名后引用自动跟着变。
+     */
+    private void backfillAppConnections() {
+        List<DataConnectionEntity> connections = connectionRepository.findAll().stream()
+                .filter(item -> !"internal".equalsIgnoreCase(item.getCategory()))
+                .filter(item -> item.getDatabase() != null && !item.getDatabase().isBlank())
+                .toList();
+        int updated = 0;
+        for (AppEntity app : appRepository.findAll()) {
+            if (app.getConnectionId() != null && !app.getConnectionId().isBlank()) {
+                continue;
+            }
+            String database = app.getDatabaseName() == null ? "" : app.getDatabaseName().trim();
+            if (database.isEmpty()) {
+                continue;
+            }
+            DataConnectionEntity match = connections.stream()
+                    .filter(item -> database.equalsIgnoreCase(item.getDatabase().trim()))
+                    .findFirst()
+                    .orElse(null);
+            if (match != null) {
+                app.setConnectionId(match.getId());
+                appRepository.save(app);
+                updated++;
+            }
+        }
+        if (updated > 0) {
+            log.info("已为 {} 个应用回填来源数据库连接ID", updated);
+        }
     }
 
     /** 新平台默认内置 admin：用户名与姓名均为 admin，角色为管理员，密码默认等于用户名。 */
@@ -51,7 +105,8 @@ public class PlatformSeedBootstrap implements ApplicationRunner {
             admin.setMobile("");
             admin.setEmail("");
             admin.setDepartment("");
-            admin.setRoles(new ArrayList<>(List.of("管理员")));
+            admin.setRoles(new ArrayList<>());
+            admin.setAdmin(true);
             admin.setStatus("active");
             admin.setLastLogin("-");
             admin.setCreatedAt(TimeUtil.now());
@@ -65,9 +120,13 @@ public class PlatformSeedBootstrap implements ApplicationRunner {
             admin.setRealname("admin");
             changed = true;
         }
+        if (!Boolean.TRUE.equals(admin.getAdmin())) {
+            admin.setAdmin(true);
+            changed = true;
+        }
         List<String> roles = admin.getRoles() == null ? new ArrayList<>() : new ArrayList<>(admin.getRoles());
-        if (!roles.contains("管理员")) {
-            roles.add("管理员");
+        if (roles.removeIf(role -> role != null
+                && (ADMIN_ROLE.equals(role.trim()) || "admin".equalsIgnoreCase(role.trim())))) {
             admin.setRoles(roles);
             changed = true;
         }
@@ -79,6 +138,94 @@ public class PlatformSeedBootstrap implements ApplicationRunner {
             userRepository.save(admin);
             log.info("已校正内置管理员账号 admin");
         }
+    }
+
+    /**
+     * spec177：把历史「管理员」角色迁移成用户标记，并删除该角色本身。
+     * 管理员从此独立于角色体系，角色列不再出现「管理员」；
+     * 同时补齐存量用户里「有名称但部门/角色表里不存在」的记录（自动新建后再关联）。
+     */
+    private void migrateAdminFlag() {
+        int migrated = 0;
+        for (UserEntity user : userRepository.findAll()) {
+            boolean builtin = user.getUsername() != null && "admin".equalsIgnoreCase(user.getUsername().trim());
+            List<String> roles = user.getRoles() == null ? new ArrayList<>() : new ArrayList<>(user.getRoles());
+            boolean hadAdminRole = roles.removeIf(role -> role != null
+                    && (ADMIN_ROLE.equals(role.trim()) || "admin".equalsIgnoreCase(role.trim())));
+            boolean changed = false;
+            if (hadAdminRole) {
+                user.setRoles(roles);
+                changed = true;
+            }
+            if ((builtin || hadAdminRole) && !Boolean.TRUE.equals(user.getAdmin())) {
+                user.setAdmin(true);
+                changed = true;
+            }
+            for (String role : roles) {
+                if (!isBlank(role)) {
+                    ensureRole(role.trim());
+                }
+            }
+            if (!isBlank(user.getDepartment())) {
+                ensureDepartment(user.getDepartment().trim());
+            }
+            if (changed) {
+                userRepository.save(user);
+                migrated++;
+            }
+        }
+        List<RoleEntity> adminRoles = roleRepository.findAll().stream()
+                .filter(role -> role.getName() != null && ADMIN_ROLE.equals(role.getName().trim()))
+                .toList();
+        for (RoleEntity role : adminRoles) {
+            rolePermissionRepository.deleteByRoleId(role.getId());
+            roleRepository.delete(role);
+            log.info("已移除管理员角色 {}", role.getName());
+        }
+        if (migrated > 0) {
+            log.info("已将 {} 个用户的管理员角色迁移为管理员标记", migrated);
+        }
+    }
+
+    /** 角色表里没有就建一条，保证用户身上的角色名都能在角色管理里看到。 */
+    private void ensureRole(String name) {
+        if (roleRepository.findFirstByNameIgnoreCase(name).isPresent()) {
+            return;
+        }
+        RoleEntity entity = new RoleEntity();
+        entity.setId("r" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+        entity.setName(name);
+        entity.setCode("role_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
+        entity.setDescription("");
+        entity.setMemberCount(0);
+        entity.setPermissionCount(0);
+        entity.setBuiltin(false);
+        entity.setUpdatedAt(TimeUtil.now());
+        roleRepository.save(entity);
+        log.info("已按存量用户补建角色 {}", name);
+    }
+
+    /** 部门表里没有就建一条，保证用户身上的部门名都能在部门管理里看到。 */
+    private void ensureDepartment(String name) {
+        if (departmentRepository.findFirstByNameIgnoreCase(name).isPresent()) {
+            return;
+        }
+        DepartmentEntity entity = new DepartmentEntity();
+        entity.setId("d" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+        entity.setName(name);
+        entity.setParentId("");
+        entity.setLeader("");
+        entity.setMemberCount(0);
+        entity.setOrderNum(0);
+        entity.setAncestors("");
+        entity.setStatus("0");
+        entity.setCreatedAt(TimeUtil.now());
+        departmentRepository.save(entity);
+        log.info("已按存量用户补建部门 {}", name);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /** 应用下载管理默认四个入口：电脑 / 安卓 × 内网 / 外网。 */
