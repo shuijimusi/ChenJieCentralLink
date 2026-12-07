@@ -32,6 +32,16 @@
           @change="onDatabaseChange"
         />
 
+        <label class="lp-formLabel">描述</label>
+        <a-textarea
+          :value="editing.description"
+          :rows="3"
+          :maxlength="255"
+          show-count
+          placeholder="可选"
+          @update:value="(value) => patch({ description: String(value ?? '') })"
+        />
+
       </aside>
 
       <section class="lp-editorMain lp-sqlMain">
