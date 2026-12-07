@@ -838,6 +838,60 @@ export const erpPermissionApi = {
     post<ErpPermissionSyncResult>(`/api/erp-permissions/sync${qs({ connectionId })}`),
 };
 
+/* ------------------------------ 字段权限（系统管理） ------------------------------ */
+
+export interface FieldPermissionTableInfo {
+  schema: string;
+  table: string;
+  roleColumn: string;
+  objectColumn: string;
+  fieldColumn: string;
+  viewColumn: string;
+  editColumn: string;
+}
+
+export interface FieldPermissionOverview {
+  connectionId: string;
+  connectionName: string;
+  database: string;
+  tables: FieldPermissionTableInfo[];
+  /** external：业务库自带权限表（只读）；local：平台本地配置（可编辑） */
+  mode: 'external' | 'local';
+  mirrorCount: number;
+  syncedAt: string;
+}
+
+export interface FieldPermissionSyncResult {
+  total: number;
+  added: number;
+  updated: number;
+  removed: number;
+  syncedAt: string;
+}
+
+export interface LocalFieldPermission {
+  id?: string;
+  databaseName?: string;
+  tableName?: string;
+  fieldName: string;
+  allowedRoles?: string;
+  note?: string;
+  updatedAt?: string;
+}
+
+export const fieldPermissionApi = {
+  overview: (connectionId?: string) =>
+    get<FieldPermissionOverview>(`/api/field-permissions/overview${qs({ connectionId })}`),
+  sync: (connectionId?: string) =>
+    post<FieldPermissionSyncResult>(`/api/field-permissions/sync${qs({ connectionId })}`),
+  external: (params: { connectionId?: string; table?: string; keyword?: string; page?: number; pageSize?: number }) =>
+    get<{ list: ErpFieldPermission[]; total: number; syncedAt: string }>(`/api/field-permissions/external${qs(params)}`),
+  local: (database: string, table: string) =>
+    get<LocalFieldPermission[]>(`/api/data-field-permissions${qs({ database, table })}`),
+  saveLocal: (database: string, table: string, items: LocalFieldPermission[]) =>
+    post<LocalFieldPermission[]>(`/api/data-field-permissions/batch${qs({ database, table })}`, items),
+};
+
 /** 用户、组织、日志、回收站、发布记录、应用授权、企业数据表、概览 */
 export const userApi = {
   list: (params: { page?: number; pageSize?: number; keyword?: string; status?: string } = {}) =>

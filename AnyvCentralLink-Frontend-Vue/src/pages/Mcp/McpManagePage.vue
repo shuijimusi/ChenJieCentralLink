@@ -1,5 +1,162 @@
 <template>
-  <PageShell :title="pageTitle">
+  <!-- spec168：MCP 工具编辑页套用 SQL 数据表编辑页模板，占满除最左导航外的整块内容区 -->
+  <div v-if="editing" class="lp-editor">
+    <header class="lp-editorHeader">
+      <div class="lp-editorTitleWrap">
+        <span class="lp-editorTitle">{{ isNew ? '新建 MCP 工具' : editing.name }}</span>
+        <span class="lp-editorTag">{{ editing.systemTool ? '系统工具' : '自定义工具' }}</span>
+      </div>
+      <div class="lp-editorActions">
+        <a-button @click="closeEditor">返回</a-button>
+        <a-button :loading="saving" @click="saveEditing()">保存</a-button>
+        <template v-if="!isNew">
+          <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">下线</a-button>
+          <a-button v-else type="primary" @click="publish(editing)">发布</a-button>
+        </template>
+      </div>
+    </header>
+
+    <div class="lp-editorBody">
+      <aside class="lp-editorLeft lp-sqlForm">
+        <label class="lp-formLabel">工具名称</label>
+        <a-input :value="editing.name" @update:value="(value) => setField('name', String(value))" />
+
+        <label class="lp-formLabel">工具标识</label>
+        <a-input
+          :value="editing.toolName"
+          :disabled="Boolean(editing.systemTool)"
+          @update:value="(value) => setField('toolName', String(value))"
+        />
+
+        <label class="lp-formLabel">工具描述</label>
+        <a-textarea
+          :rows="3"
+          :value="editing.description"
+          @update:value="(value) => setField('description', String(value))"
+        />
+
+        <label class="lp-formLabel">入参定义（JSON Schema）</label>
+        <a-textarea
+          :rows="6"
+          :value="editing.inputSchema"
+          spellcheck="false"
+          style="font-family: Consolas, monospace; font-size: 13px"
+          @update:value="(value) => setField('inputSchema', String(value))"
+        />
+
+        <label class="lp-formLabel">出参说明</label>
+        <a-textarea
+          :rows="2"
+          :value="editing.outputDesc"
+          @update:value="(value) => setField('outputDesc', String(value))"
+        />
+
+        <label class="lp-formLabel">测试入参（JSON）</label>
+        <a-textarea v-model:value="testParams" :rows="3" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px" />
+
+        <label class="lp-formLabel">预览行数</label>
+        <a-input-number
+          style="width: 100%"
+          :min="1"
+          :value="editing.previewRows"
+          @change="(value: any) => setField('previewRows', value || 20)"
+        />
+
+        <label class="lp-formLabel">单元格字符上限</label>
+        <a-input-number
+          style="width: 100%"
+          :min="10"
+          :value="editing.cellMaxChars"
+          @change="(value: any) => setField('cellMaxChars', value || 100)"
+        />
+
+        <label class="lp-formLabel">超时（秒）</label>
+        <a-input-number
+          style="width: 100%"
+          :min="1"
+          :value="editing.timeoutSeconds"
+          @change="(value: any) => setField('timeoutSeconds', value || 60)"
+        />
+
+        <label class="lp-formLabel">会话时长（分钟）</label>
+        <a-input-number
+          style="width: 100%"
+          :min="1"
+          :value="editing.sessionTtlMinutes"
+          @change="(value: any) => setField('sessionTtlMinutes', value || 60)"
+        />
+
+        <label class="lp-formLabel">调用自进化</label>
+        <div class="lp-mcpSwitchRow">
+          <a-switch
+            :checked="Boolean(editing.selfEvolution)"
+            @change="(checked: any) => setField('selfEvolution', Boolean(checked))"
+          />
+          <span>沉淀高频查询</span>
+        </div>
+
+        <label class="lp-formLabel">调用地址</label>
+        <div class="lp-mcpEndpoint">{{ endpointOf(editing.toolName || '{toolName}') }}</div>
+        <a-button size="small" style="margin-top: 8px" @click="copy(endpointOf(editing.toolName || '{toolName}'))">
+          <template #icon><CopyOutlined /></template>
+          复制地址
+        </a-button>
+      </aside>
+
+      <section class="lp-editorMain lp-sqlMain">
+        <div class="lp-previewPanel" :style="editPreviewPanelStyle">
+          <div class="lp-previewHeader">
+            <span>运行结果</span>
+            <a-tooltip title="全屏查看结果">
+              <span class="lp-sqlIconBtn" @click="mcpFullscreen = true">
+                <FullscreenOutlined :style="{ fontSize: '14px' }" />
+              </span>
+            </a-tooltip>
+          </div>
+          <div class="lp-previewBody">
+            <pre v-if="testResult" class="lp-mcpResult">{{ testResult }}</pre>
+            <a-empty v-else :description="isNew ? '保存工具后可运行测试' : '点击「运行测试」查看工具返回结果'" />
+          </div>
+        </div>
+
+        <div class="lp-splitBar" title="拖动调整运行结果与 Python 脚本的高度" @pointerdown="onEditSplitDown">
+          <span class="lp-splitBarGrip" />
+        </div>
+
+        <div class="lp-sqlPanel">
+          <div class="lp-sqlHeader">
+            <span>Python 脚本</span>
+            <div class="lp-sqlButtons">
+              <a-button type="primary" :loading="testing" :disabled="isNew || Boolean(editing.systemTool)" @click="runInlineTest">
+                运行测试
+              </a-button>
+            </div>
+          </div>
+          <div class="lp-sqlEditor">
+            <div class="lp-sqlLineNo">1</div>
+            <textarea
+              v-if="!editing.systemTool"
+              class="lp-sqlTextarea"
+              spellcheck="false"
+              :value="editing.scriptContent || ''"
+              @input="(event: any) => setField('scriptContent', event.target.value)"
+            />
+            <div v-else class="lp-mcpSystemTip">系统工具脚本由平台内置，不支持编辑。</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="mcpFullscreen" class="lp-editFullscreen">
+      <div class="lp-editFullscreenBar">
+        <span>运行结果</span>
+        <a-button size="small" @click="mcpFullscreen = false">退出全屏</a-button>
+      </div>
+      <pre class="lp-mcpFullscreenResult">{{ testResult || '暂无结果' }}</pre>
+    </div>
+  </div>
+
+  <PageShell v-else :title="pageTitle">
     <template #actions>
       <a-button v-if="view === 'tools'" @click="openApiKey">
         <template #icon><CopyOutlined /></template>
@@ -16,189 +173,17 @@
     </template>
 
     <template v-if="view === 'tools'">
-      <div v-if="editing" style="display: flex; flex-direction: column; height: 100%; min-height: 0">
-        <div
-          style="display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0"
-        >
-          <a-button type="text" @click="closeEditor">
-            <template #icon><ArrowLeftOutlined /></template>
-            返回
-          </a-button>
-          <span style="font-size: 15px; font-weight: 600; color: rgba(26, 26, 26, 0.88)">
-            {{ isNew ? '新建 MCP 工具' : editing.name }}
-          </span>
-          <a-tag v-if="editing.systemTool" color="blue">系统工具</a-tag>
-          <a-tag v-else>自定义工具</a-tag>
-          <div style="flex: 1" />
-          <a-space>
-            <a-button v-if="!isNew" @click="openTest(editing)">
-              <template #icon><PlayCircleOutlined /></template>
-              测试
-            </a-button>
-            <a-button :loading="saving" @click="saveEditing()">
-              <template #icon><SaveOutlined /></template>
-              保存
-            </a-button>
-            <template v-if="!isNew">
-              <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">下线</a-button>
-              <a-button v-else type="primary" @click="publish(editing)">
-                <template #icon><CloudUploadOutlined /></template>
-                发布
-              </a-button>
-            </template>
-          </a-space>
-        </div>
-
-        <div style="flex: 1; min-height: 0; overflow: auto; padding-top: 16px">
-          <div style="display: flex; gap: 20px; align-items: flex-start">
-            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
-                <div>
-                  <div class="lp-filterLabel">工具名称</div>
-                  <a-input
-                    :value="editing.name"
-                    @update:value="(value) => setField('name', String(value))"
-                  />
-                </div>
-                <div>
-                  <div class="lp-filterLabel">工具标识</div>
-                  <a-input
-                    :value="editing.toolName"
-                    :disabled="Boolean(editing.systemTool)"
-                    @update:value="(value) => setField('toolName', String(value))"
-                  />
-                </div>
-              </div>
-              <div>
-                <div class="lp-filterLabel">工具描述</div>
-                <a-textarea
-                  :rows="2"
-                  :value="editing.description"
-                  @update:value="(value) => setField('description', String(value))"
-                />
-              </div>
-              <div>
-                <div class="lp-filterLabel">入参定义（JSON Schema）</div>
-                <a-textarea
-                  :rows="5"
-                  :value="editing.inputSchema"
-                  spellcheck="false"
-                  style="font-family: Consolas, monospace; font-size: 13px"
-                  @update:value="(value) => setField('inputSchema', String(value))"
-                />
-              </div>
-              <div>
-                <div class="lp-filterLabel">出参说明</div>
-                <a-textarea
-                  :rows="2"
-                  :value="editing.outputDesc"
-                  @update:value="(value) => setField('outputDesc', String(value))"
-                />
-              </div>
-              <div v-if="!editing.systemTool">
-                <div class="lp-filterLabel">Python 脚本</div>
-                <a-textarea
-                  :value="editing.scriptContent || ''"
-                  spellcheck="false"
-                  style="font-family: Consolas, monospace; font-size: 13px; min-height: 240px"
-                  @update:value="(value) => setField('scriptContent', String(value))"
-                />
-              </div>
-              <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px">
-                <div>
-                  <div class="lp-filterLabel">预览行数</div>
-                  <a-input-number
-                    style="width: 100%"
-                    :min="1"
-                    :value="editing.previewRows"
-                    @change="(value: any) => setField('previewRows', value || 20)"
-                  />
-                </div>
-                <div>
-                  <div class="lp-filterLabel">单元格字符上限</div>
-                  <a-input-number
-                    style="width: 100%"
-                    :min="10"
-                    :value="editing.cellMaxChars"
-                    @change="(value: any) => setField('cellMaxChars', value || 100)"
-                  />
-                </div>
-                <div>
-                  <div class="lp-filterLabel">超时（秒）</div>
-                  <a-input-number
-                    style="width: 100%"
-                    :min="1"
-                    :value="editing.timeoutSeconds"
-                    @change="(value: any) => setField('timeoutSeconds', value || 60)"
-                  />
-                </div>
-                <div>
-                  <div class="lp-filterLabel">会话时长（分钟）</div>
-                  <a-input-number
-                    style="width: 100%"
-                    :min="1"
-                    :value="editing.sessionTtlMinutes"
-                    @change="(value: any) => setField('sessionTtlMinutes', value || 60)"
-                  />
-                </div>
-              </div>
-              <div style="display: flex; align-items: center; gap: 10px">
-                <a-switch
-                  :checked="Boolean(editing.selfEvolution)"
-                  @change="(checked: any) => setField('selfEvolution', Boolean(checked))"
-                />
-                <span style="font-size: 13px">开启调用自进化（沉淀高频查询）</span>
-              </div>
-            </div>
-
-            <div style="width: 360px; flex: 0 0 360px">
-              <div style="border: 1px solid #e5e6eb; border-radius: 8px; padding: 14px; background: #fafbfc">
-                <div
-                  style="display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: rgba(26, 26, 26, 0.85)"
-                >
-                  <ApiOutlined style="color: #0070f3" /> 调用示例
-                </div>
-                <div style="margin-top: 10px; font-size: 12px; color: rgba(26, 26, 26, 0.6)">GET 调用</div>
-                <div
-                  style="margin-top: 4px; padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 6px; word-break: break-all; font-family: Consolas, monospace; font-size: 12px; color: rgba(26, 26, 26, 0.75)"
-                >
-                  {{ endpointOf(editing.toolName || '{toolName}') }}
-                </div>
-                <a-button
-                  size="small"
-                  style="margin-top: 8px"
-                  @click="copy(endpointOf(editing.toolName || '{toolName}'))"
-                >
-                  <template #icon><CopyOutlined /></template>
-                  复制地址
-                </a-button>
-                <div style="margin-top: 16px; font-size: 12px; color: rgba(26, 26, 26, 0.6)">MCP 工具列表</div>
-                <div
-                  style="margin-top: 4px; padding: 8px; background: #fff; border: 1px solid #eee; border-radius: 6px; word-break: break-all; font-family: Consolas, monospace; font-size: 12px; color: rgba(26, 26, 26, 0.75)"
-                >
-                  {{ mcpEndpoint }}
-                </div>
-                <a-button size="small" style="margin-top: 8px" @click="copy(mcpEndpoint)">
-                  <template #icon><CopyOutlined /></template>
-                  复制地址
-                </a-button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div v-else class="lp-resource">
+      <div class="lp-resource">
         <LeftCollapseToggle />
         <div class="lp-resourceLeft">
           <div class="lp-leftBtns">
             <a-button class="lp-btnFolder" @click="createFolderInline()">
-              <template #icon><FolderTreeIcon /></template>
+              <template #icon><FolderFilled style="color: #fab007" /></template>
               新建文件夹
             </a-button>
             <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
               <PlusOutlined />
-              <span>新增</span>
+              <span>新增工具</span>
             </a-button>
           </div>
           <div class="lp-searchBox">
@@ -528,14 +513,16 @@
                 </span>
               </div>
               <div v-if="selectedFolder !== 'all'" class="lp-rightHeaderRight">
-                <a-button @click="createFolderInline()">
-                  <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
-                  新建文件夹
-                </a-button>
-                <a-button type="primary" class="lp-btnAdd" @click="openCreate">
-                  <template #icon><PlusOutlined /></template>
-                  新增
-                </a-button>
+                <div class="lp-leftBtns lp-rightBtns">
+                  <a-button class="lp-btnFolder" @click="createFolderInline()">
+                    <template #icon><FolderFilled :style="{ color: '#fab007' }" /></template>
+                    新建文件夹
+                  </a-button>
+                  <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
+                    <template #icon><PlusOutlined /></template>
+                    新增工具
+                  </a-button>
+                </div>
               </div>
               <span class="lp-resMeta lp-resMetaBelow">
                 <span>文件夹 {{ folderPaths.length }} 个</span>
@@ -565,6 +552,7 @@
                 :columns="columns"
                 :data-source="sortedRows"
                 :pagination="false"
+                :custom-row="rowClick"
                 :scroll="{ x: 1280, y: 'calc(100vh - 330px)' }"
               >
                 <template #emptyText><EmptyBlock text="暂无 MCP 工具" /></template>
@@ -914,7 +902,6 @@ import { useRoute } from 'vue-router';
 import { Input, Modal, Tag, message } from 'ant-design-vue';
 import {
   ApiOutlined,
-  ArrowLeftOutlined,
   CloudUploadOutlined,
   CopyOutlined,
   DeleteOutlined,
@@ -924,12 +911,11 @@ import {
   FilterOutlined,
   FolderFilled,
   FolderOpenOutlined,
+  FullscreenOutlined,
   HomeFilled,
   MoreOutlined,
-  PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
-  SaveOutlined,
   SearchOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
@@ -938,7 +924,6 @@ import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
-import FolderTreeIcon from '../../components/FolderTreeIcon.vue';
 import TechDocDrawer from '../../components/TechDocDrawer.vue';
 import {
   mcpApi,
@@ -1130,6 +1115,75 @@ const testTarget = ref<McpTool | null>(null);
 const testParams = ref('{\n  "sessionId": "demo-session"\n}');
 const testResult = ref('');
 const testing = ref(false);
+
+/** spec168：工具编辑器「运行结果 / Python 脚本」分界线与全屏结果 */
+const mcpFullscreen = ref(false);
+const editPreviewHeight = ref<number | null>(null);
+const editPreviewPanelStyle = computed(() =>
+  editPreviewHeight.value ? { height: `${editPreviewHeight.value}px` } : {},
+);
+
+const onEditSplitDown = (event: PointerEvent) => {
+  const bar = event.currentTarget as HTMLElement | null;
+  const container = bar?.parentElement;
+  if (!bar || !container) return;
+  event.preventDefault();
+  // spec170：拖拽期间由分界线捕获指针并屏蔽预览区鼠标事件，避免 iframe 吞掉 pointermove
+  try {
+    bar.setPointerCapture(event.pointerId);
+  } catch {
+    /* 合成事件或浏览器不支持时忽略 */
+  }
+  document.body.classList.add('lp-panelResizing');
+  document.body.style.cursor = 'row-resize';
+  document.body.style.userSelect = 'none';
+  const bounds = container.getBoundingClientRect();
+  const move = (moveEvent: PointerEvent) => {
+    const next = moveEvent.clientY - bounds.top;
+    const max = Math.max(220, bounds.height - 260);
+    editPreviewHeight.value = Math.min(Math.max(next, 160), max);
+  };
+  const up = (upEvent: PointerEvent) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    try {
+      bar.releasePointerCapture(upEvent.pointerId);
+    } catch {
+      /* 未捕获时忽略 */
+    }
+    document.body.classList.remove('lp-panelResizing');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+};
+
+/** 在编辑页直接运行工具，结果落到上方「运行结果」面板 */
+const runInlineTest = async () => {
+  if (!editing.value || isNew.value) {
+    message.warning('请先保存工具后再测试');
+    return;
+  }
+  let params: Record<string, unknown> = {};
+  try {
+    params = testParams.value.trim() ? JSON.parse(testParams.value) : {};
+  } catch {
+    message.error('入参必须是合法 JSON');
+    return;
+  }
+  testing.value = true;
+  try {
+    const result = await mcpApi.test(editing.value.id, params);
+    testResult.value = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+  } catch (error) {
+    testResult.value = `调用失败：${(error as Error).message}`;
+  } finally {
+    testing.value = false;
+  }
+};
 
 const logs = ref<McpCallLog[]>([]);
 const logKeyword = ref('');
@@ -1688,21 +1742,66 @@ const openCreate = () => {
   detailTool.value = null;
   editing.value = { ...emptyTool(), folder: selectedFolder.value === 'all' ? '' : selectedFolder.value };
   isNew.value = true;
+  testResult.value = '';
+  mcpFullscreen.value = false;
+  editPreviewHeight.value = null;
 };
 
 const openEdit = (record: McpTool) => {
   editing.value = { ...record };
   isNew.value = false;
+  testResult.value = '';
+  mcpFullscreen.value = false;
+  editPreviewHeight.value = null;
 };
 
 const closeEditor = () => {
   editing.value = null;
   isNew.value = false;
+  testResult.value = '';
+  mcpFullscreen.value = false;
+  editPreviewHeight.value = null;
 };
 
 const openDetail = (record: McpTool) => {
   detailTool.value = record;
   selectedToolKey.value = `tool:${record.id}`;
+  expandToFolder(record.folder);
+};
+
+/** spec168：整行点击 = 点击左栏对应行（详情 + 左栏选中/展开） */
+const rowClick = (record: McpTool) => ({
+  onClick: (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'a,button,input,label,.ant-checkbox-wrapper,.ant-dropdown,.ant-tag,.lp-link,.lp-link-danger,.lp-opDivider,.lp-tableName',
+      )
+    ) {
+      return;
+    }
+    openDetail(record);
+  },
+});
+
+const expandToFolder = (folder?: string) => {
+  const clean = (folder || '').replace(/^\/+|\/+$/g, '');
+  const keys: string[] = ['all'];
+  if (clean) {
+    keys.push(clean);
+    let cursor = clean;
+    while (cursor.includes('/')) {
+      cursor = parentPathOf(cursor);
+      keys.push(cursor);
+    }
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...keys]));
+  // spec170：展开后把选中的工具节点滚动到可视区域
+  nextTick(() => {
+    document
+      .querySelector('.lp-resourceLeft .ant-tree-treenode-selected')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  });
 };
 
 const closeDetail = () => {
@@ -2299,3 +2398,81 @@ const filteredLogs = computed(() => {
   return result;
 });
 </script>
+
+<style scoped>
+/* spec168：工具编辑器（复用 SQL 数据表编辑页模板） */
+.lp-mcpSwitchRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.75);
+}
+
+.lp-mcpEndpoint {
+  padding: 8px;
+  background: #fafbfc;
+  border: 1px solid #eee;
+  border-radius: 6px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  color: rgba(26, 26, 26, 0.75);
+  word-break: break-all;
+}
+
+.lp-mcpResult {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 16px;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(26, 26, 26, 0.85);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lp-mcpSystemTip {
+  padding: 16px;
+  font-size: 13px;
+  color: rgba(26, 26, 26, 0.45);
+}
+
+.lp-editFullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+
+.lp-editFullscreenBar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(26, 26, 26, 0.88);
+}
+
+.lp-mcpFullscreenResult {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  font-family: Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  color: rgba(26, 26, 26, 0.85);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

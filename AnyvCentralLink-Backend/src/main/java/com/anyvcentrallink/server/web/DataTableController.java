@@ -92,7 +92,8 @@ public class DataTableController {
             body.setLocation("全部企业数据/" + body.getFolder());
         }
         if (body.getUpdateMode() == null) {
-            body.setUpdateMode("直连模式");
+            // spec168：数据表统一按增量同步，不再提供直连/抽取与策略选择
+            body.setUpdateMode("同步增量");
         }
         if (body.getCreatorLabel() == null) {
             body.setCreatorLabel("开发人员");

@@ -1,5 +1,103 @@
 <template>
-  <PageShell title="应用管理">
+  <!-- spec168：应用编辑器复用 SQL 数据表编辑页模板，占满除最左导航外的整块内容区 -->
+  <div v-if="editing" class="lp-editor">
+    <header class="lp-editorHeader">
+      <div class="lp-editorTitleWrap">
+        <span class="lp-editorTitle">{{ isNew ? '新建应用' : editing.name }}</span>
+        <span class="lp-editorTag">{{ STATUS_META[editing.status]?.text || '草稿' }}</span>
+      </div>
+      <div class="lp-editorActions">
+        <a-button @click="closeEditor">返回</a-button>
+        <a-button :loading="saving" @click="saveEditing()">保存</a-button>
+        <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">取消发布</a-button>
+        <a-button v-else type="primary" @click="publish(editing)">发布</a-button>
+      </div>
+    </header>
+
+    <div class="lp-editorBody">
+      <aside class="lp-editorLeft lp-sqlForm">
+        <label class="lp-formLabel"><span class="lp-required">*</span>应用名称</label>
+        <a-input
+          :value="editing.name"
+          placeholder="新建应用"
+          @update:value="(value) => patch({ name: String(value) })"
+        />
+
+        <label class="lp-formLabel"><span class="lp-required">*</span>来源数据库</label>
+        <a-select
+          style="width: 100%"
+          :value="editing.databaseName || undefined"
+          placeholder="请选择数据源"
+          :options="databaseOptions"
+          @change="onDatabaseChange"
+        />
+
+      </aside>
+
+      <section class="lp-editorMain lp-sqlMain">
+        <div class="lp-previewPanel" :style="editPreviewPanelStyle">
+          <div class="lp-previewHeader">
+            <span>页面预览</span>
+            <a-tooltip title="全屏预览">
+              <span class="lp-sqlIconBtn" @click="editPreviewFullscreen = true">
+                <FullscreenOutlined :style="{ fontSize: '14px' }" />
+              </span>
+            </a-tooltip>
+          </div>
+          <div class="lp-previewBody lp-appPreviewBody">
+            <iframe
+              v-if="previewHtml"
+              title="应用预览"
+              :srcdoc="previewHtml"
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              class="lp-appEditFrame"
+            />
+            <a-empty v-else :description="previewing ? '正在渲染…' : '点击「预运行HTML」查看页面效果'" />
+          </div>
+        </div>
+
+        <div class="lp-splitBar" title="拖动调整页面预览与页面代码的高度" @pointerdown="onEditSplitDown">
+          <span class="lp-splitBarGrip" />
+        </div>
+
+        <div class="lp-sqlPanel">
+          <div class="lp-sqlHeader">
+            <span>页面代码</span>
+            <div class="lp-sqlButtons">
+              <span class="lp-sqlHint">支持 {database}、{appId}、{appName} 占位符</span>
+              <a-button type="primary" :loading="previewing" @click="refreshPreview()">预运行HTML</a-button>
+            </div>
+          </div>
+          <div class="lp-sqlEditor">
+            <div class="lp-sqlLineNo">1</div>
+            <textarea
+              class="lp-sqlTextarea"
+              spellcheck="false"
+              :value="editing.htmlContent || ''"
+              @input="(event: any) => patch({ htmlContent: event.target.value })"
+            />
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="editPreviewFullscreen" class="lp-editFullscreen">
+      <div class="lp-editFullscreenBar">
+        <span>页面预览</span>
+        <a-button size="small" @click="editPreviewFullscreen = false">退出全屏</a-button>
+      </div>
+      <iframe
+        v-if="previewHtml"
+        title="应用全屏预览"
+        :srcdoc="previewHtml"
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        class="lp-editFullscreenFrame"
+      />
+      <a-empty v-else description="暂无页面内容" />
+    </div>
+  </div>
+
+  <PageShell v-else title="应用管理">
     <template #actions>
       <a-button @click="docOpen = true">
         <template #icon><FileTextOutlined /></template>
@@ -20,12 +118,12 @@
       <div class="lp-resourceLeft">
         <div class="lp-leftBtns">
           <a-button class="lp-btnFolder" @click="createFolderInline()">
-            <template #icon><FolderTreeIcon /></template>
+            <template #icon><FolderFilled style="color: #fab007" /></template>
             新建文件夹
           </a-button>
           <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
             <template #icon><PlusOutlined /></template>
-            新增
+            新增应用
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -317,7 +415,7 @@
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">应用编码</span>
-                <span class="lp-detailValue">{{ detailApp.code || '-' }}</span>
+                <span class="lp-detailValue">{{ detailApp.id || '-' }}</span>
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">发布路由</span>
@@ -362,7 +460,8 @@
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">ApiKey</span>
                 <span class="lp-detailValue lp-noSelect">
-                  {{ detailPublished ? detailApp.apiKey || '-' : '未发布' }}
+                  <span v-if="detailPublished">{{ detailApp.apiKey || '-' }}</span>
+                  <span v-else class="lp-publishUrlEmpty">未发布</span>
                 </span>
               </div>
               <div class="lp-detailCell is-full">
@@ -383,9 +482,10 @@
                 <span class="lp-detailLabel">外部链接</span>
                 <div class="lp-detailValue lp-publishPanelValue">
                   <div class="lp-publishPrefixInput">
-                    <span class="lp-publishPrefixText" :title="detailPublishPrefix">
-                      {{ detailPublishPrefix || '未发布' }}
+                    <span v-if="detailPublished && detailPublishPrefix" class="lp-publishPrefixText" :title="detailPublishPrefix">
+                      {{ detailPublishPrefix }}
                     </span>
+                    <span v-else class="lp-publishUrlEmpty">未发布</span>
                     <CopyOutlined
                       v-if="detailPublished && detailPublishPrefix"
                       class="lp-copyIcon"
@@ -430,166 +530,20 @@
             <span>应用 {{ meta.apps }} 个</span>
           </span>
           <div v-if="!isRoot" class="lp-rightHeaderRight">
-            <a-button @click="createFolderInline()">
-              <template #icon><FolderTreeIcon /></template>
-              新建文件夹
-            </a-button>
-            <a-button type="primary" class="lp-btnAdd" @click="openCreate">
-              <template #icon><PlusOutlined /></template>
-              新增
-            </a-button>
+            <div class="lp-leftBtns lp-rightBtns">
+              <a-button class="lp-btnFolder" @click="createFolderInline()">
+                <template #icon><FolderFilled style="color: #fab007" /></template>
+                新建文件夹
+              </a-button>
+              <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
+                <template #icon><PlusOutlined /></template>
+                新增应用
+              </a-button>
+            </div>
           </div>
         </div>
 
-        <div v-if="editing" style="display: flex; flex-direction: column; height: 100%; min-height: 0">
-          <div
-            style="display: flex; align-items: center; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #f0f0f0"
-          >
-            <a-button type="text" @click="closeEditor">
-              <template #icon><ArrowLeftOutlined /></template>
-              返回
-            </a-button>
-            <span style="font-size: 15px; font-weight: 600; color: rgba(26, 26, 26, 0.88)">
-              {{ isNew ? '新建应用' : editing.name }}
-            </span>
-            <a-tag :color="STATUS_META[editing.status]?.color">{{ STATUS_META[editing.status]?.text }}</a-tag>
-            <div style="flex: 1" />
-            <a-space>
-              <a-button :loading="saving" @click="saveEditing()">
-                <template #icon><SaveOutlined /></template>
-                保存
-              </a-button>
-              <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">取消发布</a-button>
-              <a-button v-else type="primary" @click="publish(editing)">
-                <template #icon><CloudUploadOutlined /></template>
-                发布
-              </a-button>
-            </a-space>
-          </div>
-
-          <div
-            style="display: flex; gap: 12px; flex-wrap: wrap; padding: 12px 0; border-bottom: 1px solid #f0f0f0"
-          >
-            <div style="width: 200px">
-              <div class="lp-filterLabel">应用名称</div>
-              <a-input :value="editing.name" @update:value="(value) => patch({ name: String(value) })" />
-            </div>
-            <div style="width: 160px">
-              <div class="lp-filterLabel">发布路由</div>
-              <a-input :value="editing.routeName" @update:value="(value) => patch({ routeName: String(value) })" />
-            </div>
-            <div style="width: 220px">
-              <div class="lp-filterLabel">数据源（数据库）</div>
-              <a-select
-                style="width: 100%"
-                :value="editing.databaseName || undefined"
-                placeholder="请选择数据库"
-                :options="databaseOptions"
-                @change="onDatabaseChange"
-              />
-            </div>
-            <div style="width: 200px">
-              <div class="lp-filterLabel">字段权限数据表</div>
-              <a-select
-                style="width: 100%"
-                :value="permTable || undefined"
-                :placeholder="editing.databaseName ? '请选择数据表' : '请先选数据库'"
-                :disabled="!editing.databaseName || isNew"
-                :options="permTableOptions"
-                @change="loadPermissions"
-              />
-            </div>
-            <div style="width: 120px">
-              <div class="lp-filterLabel">返回行数</div>
-              <a-input-number
-                style="width: 100%"
-                :min="1"
-                :max="5000"
-                :value="editing.previewRows"
-                @change="(value: any) => patch({ previewRows: value || 100 })"
-              />
-            </div>
-            <div style="flex: 1; min-width: 260px">
-              <div class="lp-filterLabel">发布地址</div>
-              <a-input read-only :value="editing.publishUrl || ''" placeholder="保存并发布后生成">
-                <template #suffix>
-                  <CopyOutlined style="cursor: pointer" @click="copyText(editing.publishUrl)" />
-                </template>
-              </a-input>
-            </div>
-          </div>
-
-          <div style="flex: 1; min-height: 0; display: flex; gap: 12px; padding-top: 12px">
-            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
-              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px">
-                <span style="font-size: 13px; font-weight: 500; color: rgba(26, 26, 26, 0.8)">页面代码</span>
-                <span style="font-size: 12px; color: rgba(26, 26, 26, 0.45)">
-                  支持 {database}、{appId}、{appName} 占位符
-                </span>
-              </div>
-              <textarea
-                :value="editing.htmlContent || ''"
-                spellcheck="false"
-                style="flex: 1; min-height: 320px; resize: none; border: 1px solid #e5e6eb; border-radius: 6px; padding: 14px; font-family: Consolas, 'Courier New', monospace; font-size: 13px; line-height: 1.6; background: #fff; outline: none"
-                @input="(event: any) => patch({ htmlContent: event.target.value })"
-              />
-            </div>
-
-            <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
-              <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 6px">
-                <span style="font-size: 13px; font-weight: 500; color: rgba(26, 26, 26, 0.8)">
-                  <EyeOutlined /> 页面预览
-                </span>
-                <div style="flex: 1" />
-                <a-button size="small" :loading="previewing" @click="refreshPreview()">刷新预览</a-button>
-              </div>
-              <div
-                style="flex: 1; min-height: 320px; background: #fff; border: 1px solid #e5e6eb; border-radius: 6px; overflow: hidden"
-              >
-                <iframe
-                  v-if="previewHtml"
-                  title="应用预览"
-                  :srcdoc="previewHtml"
-                  sandbox="allow-scripts allow-same-origin allow-forms"
-                  style="width: 100%; height: 100%; border: 0; min-height: 320px"
-                />
-                <a-empty
-                  v-else
-                  style="margin-top: 100px"
-                  :description="previewing ? '正在渲染…' : '点击「刷新预览」查看效果'"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div style="margin-top: 12px">
-            <a-collapse size="small" v-model:active-key="permActive">
-              <a-collapse-panel key="perm">
-                <template #header>
-                  <span><LockOutlined /> 字段权限（未命中角色的字段不会注入页面数据）</span>
-                </template>
-                <a-empty v-if="isNew" description="保存应用后可配置字段权限" />
-                <div v-else-if="permTable">
-                  <div style="display: flex; justify-content: flex-end; margin-bottom: 8px">
-                    <a-button size="small" type="primary" @click="savePerms">保存字段权限</a-button>
-                  </div>
-                  <a-table
-                    class="lp-table"
-                    row-key="fieldName"
-                    size="small"
-                    :pagination="false"
-                    :scroll="{ x: 'max-content', y: 240 }"
-                    :columns="permColumnsDef"
-                    :data-source="permRows"
-                  />
-                </div>
-                <a-empty v-else description="请选择字段权限数据表" />
-              </a-collapse-panel>
-            </a-collapse>
-          </div>
-        </div>
-
-        <div v-else style="display: flex; flex-direction: column; height: 100%; min-height: 0">
+        <div style="display: flex; flex-direction: column; height: 100%; min-height: 0">
           <FilterBar>
             <span class="lp-filterLabel">应用名称:</span>
             <a-input
@@ -621,6 +575,7 @@
               :columns="columns"
               :data-source="sortedRows"
               :pagination="false"
+              :custom-row="rowClick"
               :scroll="{ x: 1400, y: 'calc(100vh - 330px)' }"
             >
               <template #emptyText><EmptyBlock text="暂无应用，点击「新建应用」创建" /></template>
@@ -691,7 +646,7 @@
 
 <script setup lang="ts">
 import { computed, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Input, Modal, Select, Table, Tag, Tooltip, message } from 'ant-design-vue';
+import { Modal, Table, Tag, Tooltip, message } from 'ant-design-vue';
 import {
   AppstoreOutlined,
   ArrowLeftOutlined,
@@ -701,7 +656,6 @@ import {
   DownloadOutlined,
   DownOutlined,
   EditOutlined,
-  EyeOutlined,
   FileTextOutlined,
   FilterOutlined,
   FolderFilled,
@@ -710,12 +664,10 @@ import {
   FullscreenOutlined,
   HomeFilled,
   LeftOutlined,
-  LockOutlined,
   MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
   RightOutlined,
-  SaveOutlined,
   SearchOutlined,
 } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
@@ -724,17 +676,14 @@ import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import EmptyBlock from '../../components/live/EmptyBlock.vue';
-import FolderTreeIcon from '../../components/FolderTreeIcon.vue';
 import TechDocDrawer from '../../components/TechDocDrawer.vue';
 import { DEFAULT_HTML } from './appPublishDefaults';
 import {
   appApi,
   appFolderApi,
   roleApi,
-  type AppFieldPermission,
   type AppItem,
   type FolderItem,
-  type PklColumn,
 } from '../../api';
 
 const STATUS_META: Record<string, { text: string; color: string }> = {
@@ -874,11 +823,50 @@ const saving = ref(false);
 const previewHtml = ref('');
 const previewing = ref(false);
 
-const permTable = ref('');
-const permTables = ref<string[]>([]);
-const permColumns = ref<PklColumn[]>([]);
-const permRows = ref<AppFieldPermission[]>([]);
-const permActive = ref<string | undefined>(undefined);
+/** spec168：应用编辑器「页面预览 / 页面代码」分界线与全屏预览 */
+const editPreviewFullscreen = ref(false);
+const editPreviewHeight = ref<number | null>(null);
+const editPreviewPanelStyle = computed(() =>
+  editPreviewHeight.value ? { height: `${editPreviewHeight.value}px` } : {},
+);
+
+const onEditSplitDown = (event: PointerEvent) => {
+  const bar = event.currentTarget as HTMLElement | null;
+  const container = bar?.parentElement;
+  if (!bar || !container) return;
+  event.preventDefault();
+  // spec170：拖拽期间由分界线捕获指针，并屏蔽预览区（iframe）的鼠标事件，避免拖动被 iframe 吞掉
+  try {
+    bar.setPointerCapture(event.pointerId);
+  } catch {
+    /* 合成事件或浏览器不支持时忽略 */
+  }
+  document.body.classList.add('lp-panelResizing');
+  document.body.style.cursor = 'row-resize';
+  document.body.style.userSelect = 'none';
+  const bounds = container.getBoundingClientRect();
+  const move = (moveEvent: PointerEvent) => {
+    const next = moveEvent.clientY - bounds.top;
+    const max = Math.max(220, bounds.height - 260);
+    editPreviewHeight.value = Math.min(Math.max(next, 160), max);
+  };
+  const up = (upEvent: PointerEvent) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    try {
+      bar.releasePointerCapture(upEvent.pointerId);
+    } catch {
+      /* 未捕获时忽略 */
+    }
+    document.body.classList.remove('lp-panelResizing');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+};
 
 const tableSize = computed(() =>
   density.value === 'compact' ? 'small' : density.value === 'loose' ? 'large' : 'middle',
@@ -896,7 +884,6 @@ const sortedRows = computed(() => {
   return list;
 });
 const databaseOptions = computed(() => databases.value.map((item) => ({ label: item, value: item })));
-const permTableOptions = computed(() => permTables.value.map((item) => ({ label: item, value: item })));
 /** spec151：外部链接只到 /app-publish/app+应用ID；对外地址为完整 URL（含 ApiKey 占位） */
 const publishPrefixOf = (app: AppItem) =>
   app.publishUrl?.split('?')[0] || `${window.location.origin}/app-publish/${app.id}`;
@@ -1407,10 +1394,8 @@ const openCreate = () => {
   editing.value = { ...emptyApp(), folder: selectedFolder.value === 'all' ? '' : selectedFolder.value };
   isNew.value = true;
   previewHtml.value = '';
-  permTable.value = '';
-  permTables.value = [];
-  permColumns.value = [];
-  permRows.value = [];
+  editPreviewFullscreen.value = false;
+  editPreviewHeight.value = null;
 };
 
 const openEditor = async (record: AppItem) => {
@@ -1419,12 +1404,8 @@ const openEditor = async (record: AppItem) => {
     editing.value = detail;
     isNew.value = false;
     previewHtml.value = '';
-    permTable.value = '';
-    permColumns.value = [];
-    permRows.value = [];
-    if (detail.databaseName) {
-      loadPermTables(detail.databaseName);
-    }
+    editPreviewFullscreen.value = false;
+    editPreviewHeight.value = null;
     refreshPreview(detail);
   } catch (error) {
     message.error(`打开应用失败：${(error as Error).message}`);
@@ -1435,6 +1416,8 @@ const closeEditor = () => {
   editing.value = null;
   isNew.value = false;
   previewHtml.value = '';
+  editPreviewFullscreen.value = false;
+  editPreviewHeight.value = null;
 };
 
 /** 打开应用详情（只读），列表与详情二选一，不加载编辑表单 */
@@ -1446,12 +1429,49 @@ const openDetail = async (record: AppItem) => {
   previewFullscreen.value = false;
   detailApp.value = record;
   selectedAppKey.value = `app:${record.id}`;
+  expandToFolder(record.folder);
   try {
     detailApp.value = await appApi.get(record.id);
   } catch (error) {
     message.error(`加载应用详情失败：${(error as Error).message}`);
   }
   refreshPreview(detailApp.value || record);
+};
+
+/** spec168：整行点击 = 点击左栏对应行（详情 + 左栏选中/展开） */
+const rowClick = (record: AppItem) => ({
+  onClick: (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'a,button,input,label,.ant-checkbox-wrapper,.ant-dropdown,.ant-tag,.lp-link,.lp-link-danger,.lp-opDivider,.lp-tableName',
+      )
+    ) {
+      return;
+    }
+    void openDetail(record);
+  },
+});
+
+/** 左栏展开到应用所在目录，保证选中态可见 */
+const expandToFolder = (folder?: string) => {
+  const clean = (folder || '').replace(/^\/+|\/+$/g, '');
+  const keys: string[] = ['all'];
+  if (clean) {
+    keys.push(clean);
+    let cursor = clean;
+    while (cursor.includes('/')) {
+      cursor = parentPathOf(cursor);
+      keys.push(cursor);
+    }
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...keys]));
+  // spec170：选中节点可能被折叠面板挡住，展开后滚动到可视区域
+  nextTick(() => {
+    document
+      .querySelector('.lp-resourceLeft .ant-tree-treenode-selected')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  });
 };
 
 const closeDetail = () => {
@@ -1504,59 +1524,8 @@ const patch = (value: Partial<AppItem>) => {
   if (editing.value) editing.value = { ...editing.value, ...value };
 };
 
-const loadPermTables = async (database: string) => {
-  try {
-    permTables.value = await appApi.tables(database);
-  } catch (error) {
-    message.error(`读取数据库表失败：${(error as Error).message}`);
-  }
-};
-
 const onDatabaseChange = (value: any) => {
   patch({ databaseName: String(value) });
-  permTable.value = '';
-  permColumns.value = [];
-  permRows.value = [];
-  loadPermTables(String(value));
-};
-
-const loadPermissions = async (table: any) => {
-  if (!editing.value || isNew.value) return;
-  const tableName = String(table);
-  permTable.value = tableName;
-  try {
-    const [columns, saved] = await Promise.all([
-      appApi.tableColumns(editing.value.databaseName, tableName),
-      appApi.fieldPermissions(editing.value.id),
-    ]);
-    const savedMap = new Map(
-      saved
-        .filter((item) => !item.tableName || item.tableName === tableName)
-        .map((item) => [item.fieldName, item]),
-    );
-    permColumns.value = columns.columns;
-    permRows.value = columns.columns.map((column) => ({
-      tableName: tableName,
-      fieldName: column.name,
-      allowedRoles: savedMap.get(column.name)?.allowedRoles || '',
-      note: savedMap.get(column.name)?.note || '',
-    }));
-  } catch (error) {
-    message.error(`读取字段失败：${(error as Error).message}`);
-  }
-};
-
-const savePerms = async () => {
-  if (!editing.value) return;
-  try {
-    await appApi.saveFieldPermissions(
-      editing.value.id,
-      permRows.value.filter((item) => item.allowedRoles).map((item) => ({ ...item, tableName: permTable.value })),
-    );
-    message.success('字段权限已保存');
-  } catch (error) {
-    message.error((error as Error).message);
-  }
 };
 
 const saveEditing = async (silent = false): Promise<AppItem | null> => {
@@ -1572,7 +1541,6 @@ const saveEditing = async (silent = false): Promise<AppItem | null> => {
       saved = await appApi.create({
         name: editing.value.name,
         code: editing.value.code || editing.value.name,
-        routeName: editing.value.routeName || undefined,
         description: editing.value.description,
         databaseName: editing.value.databaseName,
         folder: editing.value.folder || (selectedFolder.value === 'all' ? '' : selectedFolder.value),
@@ -1585,7 +1553,6 @@ const saveEditing = async (silent = false): Promise<AppItem | null> => {
       saved = await appApi.update(editing.value.id, {
         name: editing.value.name,
         description: editing.value.description,
-        routeName: editing.value.routeName,
         databaseName: editing.value.databaseName,
         htmlContent: editing.value.htmlContent,
         previewRows: editing.value.previewRows,
@@ -1761,64 +1728,21 @@ const onReset = () => {
   refresh();
 };
 
-const roleOptions = computed(() => roles.value.map((role) => ({ label: role, value: role })));
-
-const permColumnsDef = computed(() => [
-  { title: '字段名', dataIndex: 'fieldName', width: 220 },
-  {
-    title: '类型',
-    key: 'type',
-    width: 140,
-    customRender: ({ record }: any) =>
-      permColumns.value.find((column) => column.name === record.fieldName)?.type || '-',
-  },
-  {
-    title: '允许角色',
-    dataIndex: 'allowedRoles',
-    customRender: ({ text, record }: any) =>
-      h(Select, {
-        mode: 'tags',
-        size: 'small',
-        style: { width: '100%' },
-        placeholder: '留空表示不限制',
-        value: text ? String(text).split(',').filter(Boolean) : [],
-        options: roleOptions.value,
-        'onUpdate:value': (list: string[]) => {
-          permRows.value = permRows.value.map((item) =>
-            item.fieldName === record.fieldName ? { ...item, allowedRoles: list.join(',') } : item,
-          );
-        },
-      }),
-  },
-  {
-    title: '备注',
-    dataIndex: 'note',
-    width: 220,
-    customRender: ({ text, record }: any) =>
-      h(Input, {
-        size: 'small',
-        value: text,
-        'onUpdate:value': (value: string) => {
-          permRows.value = permRows.value.map((item) =>
-            item.fieldName === record.fieldName ? { ...item, note: String(value) } : item,
-          );
-        },
-      }),
-  },
-]);
-
 const columns = [
   {
     title: '应用名称',
     dataIndex: 'name',
     width: 260,
     customRender: ({ text, record }: any) =>
-      h('span', { style: 'display: inline-flex; align-items: center; gap: 8px' }, [
-        h('span', { class: 'lp-tableName', onClick: () => openDetail(record) }, text),
-        h('span', { style: 'color: rgba(26,26,26,.35); font-size: 12px' }, record.code),
-      ]),
+      h('span', { class: 'lp-tableName', onClick: () => openDetail(record) }, text),
   },
-  { title: '发布路由', dataIndex: 'routeName', width: 150, ellipsis: true },
+  {
+    title: '发布路由',
+    dataIndex: 'routeName',
+    width: 150,
+    ellipsis: true,
+    customRender: ({ record }: any) => record.id || record.routeName || '-',
+  },
   {
     title: '绑定数据库',
     dataIndex: 'databaseName',
@@ -1993,6 +1917,55 @@ const moveFolderOptions = computed(() => {
 </script>
 
 <style scoped>
+/* spec168：应用编辑器（复用 SQL 数据表编辑页模板） */
+.lp-previewBody.lp-appPreviewBody {
+  padding: 0;
+}
+
+.lp-appEditFrame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.lp-editFullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+}
+
+.lp-editFullscreenBar {
+  height: 44px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(26, 26, 26, 0.88);
+  background: #fff;
+}
+
+.lp-editFullscreenFrame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.lp-sqlHint {
+  font-size: 12px;
+  color: rgba(26, 26, 26, 0.45);
+  margin-right: 4px;
+}
+
 /* spec147：详情面板按钮联动——已发布时编辑置灰但可点击提示 */
 .lp-editBtn.is-locked,
 .lp-editBtn.is-locked:hover,
@@ -2064,6 +2037,7 @@ const moveFolderOptions = computed(() => {
 
 .lp-publishUrlEmpty {
   color: rgba(26, 26, 26, 0.3);
+  font-size: 13px;
 }
 
 /* spec153：外部链接沿用只读框外观；复制图标紧跟在值后面，而不是框的最右边 */

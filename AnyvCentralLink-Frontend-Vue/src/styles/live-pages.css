@@ -2443,7 +2443,8 @@
 
 .lp-previewPanel {
   height: 46%;
-  min-height: 200px;
+  min-height: 120px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
   border-bottom: 1px solid var(--lp-border);
@@ -2469,9 +2470,99 @@
 .lp-previewBody {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* 数据预览：表格撑满预览区，横向滚动条压细并贴在预览区底边 */
+.lp-previewBody > .ant-table-wrapper {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lp-previewBody > .ant-table-wrapper > .ant-spin-nested-loading,
+.lp-previewBody > .ant-table-wrapper > .ant-spin-nested-loading > .ant-spin-container,
+.lp-previewBody .ant-table,
+.lp-previewBody .ant-table-container {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.lp-previewBody .ant-table-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none !important;
+  overflow: auto !important;
+}
+
+.lp-previewBody .ant-table-body::-webkit-scrollbar,
+.lp-previewBody .ant-table-content::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.lp-previewBody .ant-table-body::-webkit-scrollbar-thumb,
+.lp-previewBody .ant-table-content::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
+  border-radius: 3px;
+}
+
+.lp-previewBody .ant-table-body::-webkit-scrollbar-thumb:hover,
+.lp-previewBody .ant-table-content::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.lp-previewBody .ant-table-body::-webkit-scrollbar-track,
+.lp-previewBody .ant-table-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.lp-previewBody .ant-table-body,
+.lp-previewBody .ant-table-content {
+  scrollbar-width: thin;
+}
+
+/* 编辑器：数据预览 / 代码区可拖分界线 */
+.lp-splitBar {
+  height: 7px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  background: var(--lp-bg-container);
+  border-top: 1px solid var(--lp-border);
+  border-bottom: 1px solid var(--lp-border);
+  /* spec170：拖拽时禁止浏览器手势，避免 pointer 事件被滚动/缩放打断 */
+  touch-action: none;
+  user-select: none;
+}
+
+/* spec170：拖动分界线期间屏蔽预览区(含 iframe)的鼠标事件，防止预览页吞掉 pointermove 导致拖拽卡住 */
+body.lp-panelResizing .lp-previewPanel,
+body.lp-panelResizing .lp-previewPanel * {
+  pointer-events: none !important;
+}
+
+body.lp-panelResizing {
+  cursor: row-resize !important;
+}
+
+.lp-splitBar:hover .lp-splitBarGrip,
+.lp-splitBar:active .lp-splitBarGrip {
+  background: var(--lp-primary);
+}
+
+.lp-splitBarGrip {
+  width: 46px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.16);
 }
 
 .lp-previewBody .lp-empty {
@@ -2491,9 +2582,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 24px;
   border-bottom: 1px solid var(--lp-border);
   font-size: 13px;
+}
+
+.lp-sqlHeader > span:first-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: var(--lp-text);
+}
+
+.lp-sqlHint {
+  max-width: 420px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--lp-text-tertiary);
+  font-size: 12px;
 }
 
 .lp-sqlButtons {

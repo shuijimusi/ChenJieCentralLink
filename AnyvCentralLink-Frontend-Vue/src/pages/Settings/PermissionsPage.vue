@@ -121,6 +121,105 @@
       />
     </div>
 
+    <div v-else-if="tab === 'field'" class="lp-fieldPerm">
+      <div class="lp-fieldPermBar">
+        <span class="lp-filterLabel">数据源:</span>
+        <a-select
+          v-model:value="fpConnectionId"
+          style="width: 260px"
+          :options="fpConnectionOptions"
+          placeholder="请选择数据源"
+          @change="loadFieldOverview"
+        />
+        <a-tag :color="fpMode === 'external' ? 'orange' : 'blue'">
+          {{ fpMode === 'external' ? '外部权限表（只读）' : '平台本地配置（可编辑）' }}
+        </a-tag>
+        <span class="lp-fieldPermHint">
+          <template v-if="fpMode === 'external'">
+            检测到权限表：{{ fpTables.map((item) => item.table).join('、') || '-' }}
+            <template v-if="fpSyncedAt"> · 最近同步 {{ fpSyncedAt }}</template>
+          </template>
+          <template v-else>未检测到权限表，权限保存在平台库，不回写业务库</template>
+        </span>
+        <div style="margin-left: auto; display: flex; gap: 8px">
+          <a-button v-if="fpMode === 'external'" :loading="fpSyncing" @click="syncFieldPermissions">增量同步</a-button>
+          <a-button v-else type="primary" :loading="fpSaving" :disabled="!fpRows.length" @click="saveFieldPermissions">
+            保存字段权限
+          </a-button>
+        </div>
+      </div>
+
+      <div v-if="fpMode === 'external'" class="lp-fieldPermBody">
+        <div class="lp-fieldPermSide">
+          <a-input v-model:value="fpKeyword" placeholder="搜索角色 / 对象 / 字段" allow-clear @press-enter="loadExternal()" />
+          <div class="lp-fieldPermTables">
+            <div
+              v-for="item in fpTables"
+              :key="item.table"
+              :class="['lp-treeItem', fpActiveTable === item.table ? 'lp-treeItemActive' : '']"
+              @click="selectExternalTable(item.table)"
+            >
+              <span class="lp-treeItemIcon">🔒</span>
+              {{ item.table }}
+            </div>
+            <div v-if="!fpTables.length" class="lp-fieldPermHint" style="padding: 8px 4px">未检测到权限表</div>
+          </div>
+        </div>
+        <div class="lp-fieldPermMain">
+          <a-table
+            class="lp-table"
+            size="middle"
+            row-key="key"
+            :loading="fpLoading"
+            :pagination="false"
+            :data-source="fpRows"
+            :columns="fpExternalColumns"
+            :scroll="{ x: 860, y: 'calc(100vh - 380px)' }"
+          >
+            <template #bodyCell="{ column, text }">
+              <template v-if="column.key === 'view'">{{ isYesFlag(text) ? '是' : '否' }}</template>
+              <template v-else-if="column.key === 'edit'">{{ isYesFlag(text) ? '是' : '否' }}</template>
+            </template>
+            <template #emptyText>权限表暂无数据，点右上角「增量同步」拉取</template>
+          </a-table>
+        </div>
+      </div>
+
+      <div v-else class="lp-fieldPermBody">
+        <div class="lp-fieldPermSide">
+          <div class="lp-filterLabel">数据库</div>
+          <a-input :value="fpDatabase" disabled />
+          <div class="lp-filterLabel" style="margin-top: 12px">业务表</div>
+          <a-select
+            v-model:value="fpLocalTable"
+            style="width: 100%"
+            :options="fpLocalTableOptions"
+            placeholder="选择业务表"
+            show-search
+            option-filter-prop="label"
+            @change="loadLocalPermissions"
+          />
+          <div class="lp-fieldPermHint" style="margin-top: 12px">
+            角色留空表示不限制；保存只写入平台库，作为应用运行时的字段可见性控制。
+          </div>
+        </div>
+        <div class="lp-fieldPermMain">
+          <a-table
+            class="lp-table"
+            size="middle"
+            row-key="fieldName"
+            :loading="fpLoading"
+            :pagination="false"
+            :data-source="fpRows"
+            :columns="fpLocalColumns"
+            :scroll="{ x: 700, y: 'calc(100vh - 380px)' }"
+          >
+            <template #emptyText>请选择业务表后配置字段权限</template>
+          </a-table>
+        </div>
+      </div>
+    </div>
+
     <div v-else class="lp-tableWrap" style="padding-top: 12px">
       <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px">
         <span class="lp-filterLabel">字段 / 角色:</span>
@@ -169,27 +268,34 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { message } from 'ant-design-vue';
+import { computed, h, onMounted, ref, watch } from 'vue';
+import { Select, message } from 'ant-design-vue';
 import { ApartmentOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
 import {
+  connectionApi,
+  dataSourceApi,
   departmentApi,
   erpPermissionApi,
+  fieldPermissionApi,
   permissionApi,
   roleApi,
   userApi,
+  type ConnectionItem,
   type DepartmentItem,
   type ErpFieldPermission,
+  type FieldPermissionTableInfo,
   type PermissionNode,
   type RoleItem,
+  type SourceTableOption,
   type UserItem,
 } from '../../api';
 
 const tabs = [
   { key: 'quick', label: '权限快捷配置' },
   { key: 'final', label: '用户最终权限' },
+  { key: 'field', label: '字段权限' },
   { key: 'erp', label: 'ERP 字段权限' },
 ];
 
@@ -307,6 +413,214 @@ const syncErpPermissions = async () => {
   }
 };
 
+/* ------------------------------ 字段权限（spec168） ------------------------------ */
+
+const fpConnections = ref<ConnectionItem[]>([]);
+const fpConnectionId = ref('');
+const fpMode = ref<'external' | 'local'>('local');
+const fpTables = ref<FieldPermissionTableInfo[]>([]);
+const fpSyncedAt = ref('');
+const fpActiveTable = ref('');
+const fpDatabase = ref('');
+const fpLocalTables = ref<SourceTableOption[]>([]);
+const fpLocalTable = ref('');
+const fpRows = ref<any[]>([]);
+const fpKeyword = ref('');
+const fpLoading = ref(false);
+const fpSyncing = ref(false);
+const fpSaving = ref(false);
+
+const fpConnectionOptions = computed(() =>
+  fpConnections.value.map((item) => ({ label: `${item.name}（${item.database || '-'}）`, value: item.id })),
+);
+const fpLocalTableOptions = computed(() => fpLocalTables.value.map((item) => ({ label: item.table, value: item.table })));
+const fpLocalSchema = computed(
+  () => fpLocalTables.value.find((item) => item.table === fpLocalTable.value)?.schema || undefined,
+);
+const fpRoleOptions = computed(() => roles.value.map((item) => ({ label: item.name, value: item.name })));
+
+const fpExternalColumns = [
+  { title: '角色', dataIndex: 'roleName', width: 160 },
+  { title: '业务对象', dataIndex: 'objectType', width: 200 },
+  { title: '字段', dataIndex: 'fieldKey', width: 200 },
+  { title: '可见', dataIndex: 'view', key: 'view', width: 80 },
+  { title: '可编辑', dataIndex: 'edit', key: 'edit', width: 90 },
+];
+
+const fpLocalColumns = [
+  { title: '字段名', dataIndex: 'fieldName', width: 240 },
+  {
+    title: '允许角色（留空=不限制）',
+    dataIndex: 'allowedRoles',
+    customRender: ({ text, record }: any) =>
+      h(Select, {
+        mode: 'tags',
+        size: 'small',
+        style: { width: '100%' },
+        value: text ? String(text).split(',').filter(Boolean) : [],
+        options: fpRoleOptions.value,
+        'onUpdate:value': (list: string[]) => {
+          record.allowedRoles = list.join(',');
+          fpRows.value = [...fpRows.value];
+        },
+      }),
+  },
+];
+
+const isYesFlag = (text: any) =>
+  ['1', 'Y', 'YES', 'TRUE', '是', '可'].includes(String(text ?? '').trim().toUpperCase());
+
+const loadFieldTab = async () => {
+  if (!fpConnections.value.length) {
+    try {
+      const result = await connectionApi.list({ page: 1, pageSize: 100 });
+      fpConnections.value = result.list.filter((item) => item.category !== 'internal');
+      fpConnectionId.value = fpConnectionId.value || fpConnections.value[0]?.id || '';
+    } catch (error) {
+      message.error(`数据源加载失败：${(error as Error).message}`);
+      return;
+    }
+  }
+  if (fpConnectionId.value) await loadFieldOverview();
+};
+
+const loadFieldOverview = async () => {
+  if (!fpConnectionId.value) return;
+  fpLoading.value = true;
+  try {
+    const data = await fieldPermissionApi.overview(fpConnectionId.value);
+    fpMode.value = data.mode === 'external' ? 'external' : 'local';
+    fpTables.value = data.tables || [];
+    fpSyncedAt.value = data.syncedAt || '';
+    fpDatabase.value = data.database || '';
+    fpRows.value = [];
+    if (fpMode.value === 'external') {
+      const current = fpTables.value.some((item) => item.table === fpActiveTable.value);
+      fpActiveTable.value = current ? fpActiveTable.value : fpTables.value[0]?.table || '';
+      await loadExternal();
+    } else {
+      await loadLocalTables();
+    }
+  } catch (error) {
+    message.error(`字段权限检测失败：${(error as Error).message}`);
+  } finally {
+    fpLoading.value = false;
+  }
+};
+
+const loadExternal = async () => {
+  if (!fpActiveTable.value) {
+    fpRows.value = [];
+    return;
+  }
+  fpLoading.value = true;
+  try {
+    const data = await fieldPermissionApi.external({
+      connectionId: fpConnectionId.value,
+      table: fpActiveTable.value,
+      keyword: fpKeyword.value || undefined,
+      pageSize: 500,
+    });
+    fpRows.value = data.list.map((item) => ({
+      ...item,
+      key: `${item.roleName}-${item.objectType}-${item.fieldKey}`,
+    }));
+    fpSyncedAt.value = data.syncedAt || fpSyncedAt.value;
+  } catch (error) {
+    message.error(`权限数据加载失败：${(error as Error).message}`);
+  } finally {
+    fpLoading.value = false;
+  }
+};
+
+const selectExternalTable = (table: string) => {
+  fpActiveTable.value = table;
+  void loadExternal();
+};
+
+const loadLocalTables = async () => {
+  fpLoading.value = true;
+  try {
+    fpLocalTables.value = await dataSourceApi.sourceTables(fpConnectionId.value);
+    if (fpLocalTable.value && !fpLocalTables.value.some((item) => item.table === fpLocalTable.value)) {
+      fpLocalTable.value = '';
+    }
+    if (!fpLocalTable.value && fpLocalTables.value.length) {
+      fpLocalTable.value = fpLocalTables.value[0].table;
+    }
+    if (fpLocalTable.value) {
+      await loadLocalPermissions();
+    } else {
+      fpRows.value = [];
+    }
+  } catch (error) {
+    message.error(`业务表加载失败：${(error as Error).message}`);
+  } finally {
+    fpLoading.value = false;
+  }
+};
+
+const loadLocalPermissions = async () => {
+  if (!fpLocalTable.value || !fpDatabase.value) {
+    fpRows.value = [];
+    return;
+  }
+  fpLoading.value = true;
+  try {
+    const [columns, saved] = await Promise.all([
+      dataSourceApi.sourceColumns(fpConnectionId.value, fpLocalTable.value, fpLocalSchema.value),
+      fieldPermissionApi.local(fpDatabase.value, fpLocalTable.value),
+    ]);
+    const savedMap = new Map(saved.map((item) => [item.fieldName, item]));
+    fpRows.value = columns.map((column) => ({
+      fieldName: column.name,
+      allowedRoles: savedMap.get(column.name)?.allowedRoles || '',
+      note: savedMap.get(column.name)?.note || '',
+    }));
+  } catch (error) {
+    message.error(`字段加载失败：${(error as Error).message}`);
+  } finally {
+    fpLoading.value = false;
+  }
+};
+
+const syncFieldPermissions = async () => {
+  if (!fpConnectionId.value) return;
+  fpSyncing.value = true;
+  try {
+    const result = await fieldPermissionApi.sync(fpConnectionId.value);
+    message.success(
+      `权限表已增量同步：共 ${result.total} 条（新增 ${result.added}，更新 ${result.updated}，删除 ${result.removed}）`,
+    );
+    await loadFieldOverview();
+  } catch (error) {
+    message.error(`权限表同步失败：${(error as Error).message}`);
+  } finally {
+    fpSyncing.value = false;
+  }
+};
+
+const saveFieldPermissions = async () => {
+  if (!fpLocalTable.value || !fpDatabase.value) return;
+  fpSaving.value = true;
+  try {
+    await fieldPermissionApi.saveLocal(
+      fpDatabase.value,
+      fpLocalTable.value,
+      fpRows.value.map((item) => ({ fieldName: item.fieldName, allowedRoles: item.allowedRoles, note: item.note })),
+    );
+    message.success('字段权限已保存（仅保存在平台库）');
+  } catch (error) {
+    message.error(`字段权限保存失败：${(error as Error).message}`);
+  } finally {
+    fpSaving.value = false;
+  }
+};
+
+watch(tab, () => {
+  if (tab.value === 'field') void loadFieldTab();
+});
+
 const treeData = computed(() =>
   permissionTree.value.map((module) => ({
     key: module.key,
@@ -372,3 +686,60 @@ const erpColumns = [
   { title: '状态', dataIndex: 'forbidStatus', width: 80 },
 ];
 </script>
+
+<style scoped>
+/* spec168：系统管理 → 字段权限 */
+.lp-fieldPerm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  min-height: 0;
+}
+
+.lp-fieldPermBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lp-fieldPermHint {
+  font-size: 12px;
+  color: rgba(26, 26, 26, 0.45);
+  line-height: 1.6;
+}
+
+.lp-fieldPermBody {
+  display: flex;
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.lp-fieldPermSide {
+  width: 280px;
+  flex: 0 0 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.lp-fieldPermTables {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: calc(100vh - 430px);
+  overflow: auto;
+}
+
+.lp-fieldPermMain {
+  flex: 1;
+  min-width: 0;
+}
+</style>

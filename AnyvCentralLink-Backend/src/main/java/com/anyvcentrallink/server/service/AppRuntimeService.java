@@ -3,9 +3,13 @@ package com.anyvcentrallink.server.service;
 import com.anyvcentrallink.server.entity.AppEntity;
 import com.anyvcentrallink.server.entity.AppFieldPermissionEntity;
 import com.anyvcentrallink.server.entity.DataConnectionEntity;
+import com.anyvcentrallink.server.entity.DataFieldPermissionEntity;
+import com.anyvcentrallink.server.entity.ErpFieldPermissionEntity;
 import com.anyvcentrallink.server.repository.AppFieldPermissionRepository;
 import com.anyvcentrallink.server.repository.AppRepository;
 import com.anyvcentrallink.server.repository.DataConnectionRepository;
+import com.anyvcentrallink.server.repository.DataFieldPermissionRepository;
+import com.anyvcentrallink.server.repository.ErpFieldPermissionRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +36,8 @@ public class AppRuntimeService {
 
     private final AppRepository appRepository;
     private final AppFieldPermissionRepository fieldPermissionRepository;
+    private final DataFieldPermissionRepository dataFieldPermissionRepository;
+    private final ErpFieldPermissionRepository erpFieldPermissionRepository;
     private final DataConnectionRepository connectionRepository;
     private final PklService pklService;
     private final SourceTableEnsureService ensureService;
@@ -112,7 +118,7 @@ public class AppRuntimeService {
         // 应用取全量数据时自动接入源表：无 pkl 触发首次全量（插队），有 pkl 直接复用
         ensureService.ensure(db, table);
         PklService.PklData data = pklService.read(db, table, resolveLimit(app));
-        Map<String, Set<String>> rules = permissionRules(app.getId(), table);
+        Map<String, Set<String>> rules = permissionRules(app, db, table);
         Set<String> roles = new LinkedHashSet<>(UserSyncService.splitRoles(role));
         List<String> requested = splitFields(fields);
 
@@ -193,9 +199,42 @@ public class AppRuntimeService {
         return Math.min(rows, 5000);
     }
 
-    private Map<String, Set<String>> permissionRules(String appId, String table) {
+    /**
+     * spec168：字段权限取数顺序
+     * 1）业务库自带权限表（已增量同步到只读镜像）→ 只读，平台不改写；
+     * 2）平台「系统管理 → 字段权限」本地配置 → 保存在平台库，不回写业务库；
+     * 3）兼容旧的应用级字段权限。
+     */
+    private Map<String, Set<String>> permissionRules(AppEntity app, String database, String table) {
         Map<String, Set<String>> rules = new LinkedHashMap<>();
-        for (AppFieldPermissionEntity item : fieldPermissionRepository.findByAppIdOrderByTableNameAscFieldNameAsc(appId)) {
+        List<ErpFieldPermissionEntity> external = erpFieldPermissionRepository.findBySourceDatabase(database).stream()
+                .filter(item -> equalsIgnoreCase(item.getObjectType(), table) || equalsIgnoreCase(item.getPlanName(), table))
+                .toList();
+        if (!external.isEmpty()) {
+            for (ErpFieldPermissionEntity item : external) {
+                if (item.getFieldKey() == null || item.getFieldKey().isBlank()) {
+                    continue;
+                }
+                String key = item.getFieldKey().toLowerCase(Locale.ROOT);
+                rules.computeIfAbsent(key, k -> new LinkedHashSet<>());
+                if (truthy(item.getCanView()) && item.getRoleName() != null && !item.getRoleName().isBlank()) {
+                    rules.get(key).add(item.getRoleName().trim());
+                }
+            }
+            return rules;
+        }
+        List<DataFieldPermissionEntity> local =
+                dataFieldPermissionRepository.findByDatabaseNameAndTableNameOrderByFieldNameAsc(database, table);
+        if (!local.isEmpty()) {
+            for (DataFieldPermissionEntity item : local) {
+                if (item.getFieldName() == null || item.getFieldName().isBlank()) {
+                    continue;
+                }
+                rules.put(item.getFieldName().toLowerCase(Locale.ROOT), parseRoles(item.getAllowedRoles()));
+            }
+            return rules;
+        }
+        for (AppFieldPermissionEntity item : fieldPermissionRepository.findByAppIdOrderByTableNameAscFieldNameAsc(app.getId())) {
             if (item.getTableName() != null && !item.getTableName().isBlank()
                     && !item.getTableName().equalsIgnoreCase(table)) {
                 continue;
@@ -203,6 +242,18 @@ public class AppRuntimeService {
             rules.put(item.getFieldName().toLowerCase(Locale.ROOT), parseRoles(item.getAllowedRoles()));
         }
         return rules;
+    }
+
+    private boolean equalsIgnoreCase(String value, String other) {
+        return value != null && other != null && value.trim().equalsIgnoreCase(other.trim());
+    }
+
+    private boolean truthy(String value) {
+        if (value == null) {
+            return false;
+        }
+        String v = value.trim().toUpperCase(Locale.ROOT);
+        return "1".equals(v) || "Y".equals(v) || "YES".equals(v) || "TRUE".equals(v) || "是".equals(v) || "可".equals(v);
     }
 
     private Set<String> ruleFor(Map<String, Set<String>> rules, String column) {

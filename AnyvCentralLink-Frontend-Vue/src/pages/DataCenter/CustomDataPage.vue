@@ -121,7 +121,7 @@
           </a-button>
           <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openEditor()">
             <template #icon><PlusOutlined /></template>
-            <span>新增</span>
+            <span>新增数据表</span>
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -448,7 +448,7 @@
             </a-button>
             <a-button type="primary" class="lp-btnAdd" @click="openEditor()">
               <template #icon><PlusOutlined /></template>
-              新增
+              新增数据表
             </a-button>
           </div>
           <span class="lp-resMeta lp-resMetaBelow">
@@ -491,6 +491,7 @@
             :columns="columns"
             :data-source="pageRows"
             :pagination="false"
+            :custom-row="rowClick"
             :scroll="{ x: 1260, y: 'calc(100vh - 330px)' }"
           >
             <template #emptyText><EmptyBlock text="暂无自建表，点击「新建数据表」创建" /></template>
@@ -1309,6 +1310,17 @@ const detailFieldColumns: any[] = [
   { title: '字段别名', dataIndex: 'fieldAlias', width: 220, ellipsis: true },
   { title: '数据类型', dataIndex: 'dataType', width: 140 },
 ];
+
+/** spec168：整行点击 = 点击左栏对应行（详情 + 左栏选中） */
+const rowClick = (record: CustomTableItem) => ({
+  onClick: (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a,button,input,label,.ant-checkbox-wrapper,.ant-dropdown,.ant-tag,.lp-link,.lp-tableName')) {
+      return;
+    }
+    void openDetail(record);
+  },
+});
 
 /** 打开详情：树节点 / 表名点击进入，只读；编辑走 openEditor */
 const openDetail = async (target: CustomTableItem | string) => {

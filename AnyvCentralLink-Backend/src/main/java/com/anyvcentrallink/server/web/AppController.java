@@ -82,22 +82,18 @@ public class AppController {
     @PostMapping
     public AppEntity create(@RequestBody AppEntity body) {
         body.setId("app" + System.currentTimeMillis());
+        // spec168：发布路由固定为「app + 应用ID」，不可由前端编辑
+        body.setRouteName(body.getId());
         if (body.getName() == null || body.getName().isBlank()) {
             body.setName("未命名应用");
         }
-        if (body.getCode() == null || body.getCode().isBlank()) {
-            body.setCode("app_" + System.currentTimeMillis());
-        }
+        // spec170：应用编码自动等于应用ID，不再单独生成
+        body.setCode(body.getId());
         if (body.getDescription() == null) {
             body.setDescription("");
         }
         if (body.getPreviewRows() == null || body.getPreviewRows() <= 0) {
             body.setPreviewRows(100);
-        }
-        if (body.getRouteName() == null || body.getRouteName().isBlank()) {
-            body.setRouteName(uniqueRoute(body.getCode(), body.getId()));
-        } else {
-            body.setRouteName(normalizeRoute(body.getRouteName(), body.getId()));
         }
         if (body.getOwner() == null || body.getOwner().isBlank()) {
             body.setOwner("开发人员");
@@ -119,10 +115,11 @@ public class AppController {
         body.setStatus(null);
         body.setPublishedAt(null);
         body.setCreatedAt(null);
-        if (body.getRouteName() != null) {
-            body.setRouteName(normalizeRoute(body.getRouteName(), id));
-        }
+        // spec168/170：发布路由固定为「app + 应用ID」，应用编码同步为应用ID，忽略前端传入值
+        body.setRouteName(null);
         MergeUtil.copyNonNull(body, existing);
+        existing.setRouteName(existing.getId());
+        existing.setCode(existing.getId());
         existing.setUpdatedAt(TimeUtil.now());
         return fillPublishUrl(appRepository.save(existing));
     }

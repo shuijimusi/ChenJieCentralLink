@@ -17,7 +17,7 @@
           </a-button>
           <a-button type="primary" class="lp-btnDataset lp-btnAdd" @click="openCreate">
             <template #icon><PlusOutlined /></template>
-            新增
+            新增数据表
           </a-button>
         </div>
         <div class="lp-searchBox">
@@ -449,6 +449,7 @@
               :columns="columns"
               :data-source="filteredRows"
               :pagination="false"
+              :custom-row="rowClick"
               :scroll="{ x: 1680, y: 'calc(100vh - 340px)' }"
             >
               <template #emptyText><EmptyBlock text="暂无数据源表，点击「新建数据表」从数据库连接接入" /></template>
@@ -1909,9 +1910,32 @@ const backToList = (row?: DataSourceTable, path?: string) => {
   }
 };
 
+/** spec168：整行点击 = 点击左栏对应行（预览详情 + 左栏选中/展开） */
+const rowClick = (record: DataSourceTable) => ({
+  onClick: (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a,button,input,label,.ant-checkbox-wrapper,.ant-dropdown,.ant-tag,.lp-link,.lp-tableName')) {
+      return;
+    }
+    void openPreview(record);
+  },
+});
+
+/** 左栏展开到数据表所在连接 / 目录，保证选中态可见 */
+const expandToSourceRow = (row: DataSourceTable) => {
+  const keys: (string | number)[] = ['all'];
+  if (row.connectionId) keys.push(connKey(row.connectionId));
+  const parts = (row.folder || '').split('/').filter(Boolean);
+  parts.forEach((_: string, index: number) => {
+    keys.push(folderKey(row.connectionId, parts.slice(0, index + 1).join('/')));
+  });
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...keys]));
+};
+
 const openPreview = async (row: DataSourceTable) => {
   detailTable.value = row;
   selectedLeafKey.value = `table:${row.id}`;
+  expandToSourceRow(row);
   detailTab.value = 'preview';
   detailPreviewColumns.value = [];
   detailPreviewRows.value = [];

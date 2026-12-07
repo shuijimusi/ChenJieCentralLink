@@ -26,32 +26,10 @@
           :options="connectionOptions"
           @change="(value) => (connectionId = String(value))"
         />
-
-        <template v-if="!editing">
-          <label class="lp-formLabel"><span class="lp-required">*</span>数据更新方式</label>
-          <a-radio-group v-model:value="updateMode" class="lp-radioCol">
-            <a-radio value="直连">直连模式</a-radio>
-            <a-radio value="抽取">抽取模式</a-radio>
-          </a-radio-group>
-
-          <label class="lp-formLabel"><span class="lp-required">*</span>数据更新策略</label>
-          <div class="lp-policyRow">
-            <a-radio :checked="policy === 'minute'" @change="policy = 'minute'" />
-            <span>每</span>
-            <a-input v-model:value="minute" style="width: 64px" />
-            <span>分钟自动抽取</span>
-          </div>
-          <div class="lp-policyRow">
-            <a-radio :checked="policy === 'day'" @change="policy = 'day'" />
-            <span>每天</span>
-            <a-select v-model:value="dayTime" style="width: 90px" :options="dayTimeOptions" />
-            <span class="lp-switchLabel">自动抽取</span>
-          </div>
-        </template>
       </aside>
 
       <section class="lp-editorMain lp-sqlMain">
-        <div class="lp-previewPanel">
+        <div class="lp-previewPanel" :style="previewPanelStyle">
           <div class="lp-previewHeader">
             <span>数据预览</span>
             <span class="lp-previewEye" title="执行SQL" @click="runSql"><EyeOutlined /></span>
@@ -72,6 +50,10 @@
               <template #emptyText><EmptyBlock text="暂无数据" /></template>
             </a-table>
           </div>
+        </div>
+
+        <div class="lp-splitBar" title="拖动调整数据预览与 SQL 语句的高度" @pointerdown="onSplitDown">
+          <span class="lp-splitBarGrip" />
         </div>
 
         <div class="lp-sqlPanel">
@@ -482,7 +464,7 @@
               style="display: flex; align-items: center; gap: 12px; padding: 16px 4px"
             >
               <span style="color: var(--lp-text-secondary); font-size: 13px">
-                更新方式：{{ previewTable.updateMode || '直连模式' }}
+                同步方式：同步增量（统一规则，无需选择）
               </span>
               <a-button :loading="previewLoading" @click="previewReloadKey += 1">更新数据</a-button>
               <a-button @click="openEditor(editorTypeOf(previewTable), previewTable)">修改</a-button>
@@ -581,6 +563,7 @@
                 :data-source="pageRows"
                 :pagination="false"
                 :loading="loading"
+                :custom-row="rowClick"
                 :scroll="{ x: tableScrollX, y: tableBodyHeight }"
                 :row-selection="rowSelection"
               >
@@ -1840,10 +1823,6 @@ const previewColumns = computed<any[]>(() =>
 const name = ref('');
 const connectionId = ref('');
 const sqlText = ref('');
-const updateMode = ref<'直连' | '抽取'>('抽取');
-const policy = ref<'minute' | 'day'>('minute');
-const minute = ref('60');
-const dayTime = ref('00:00');
 const saving = ref(false);
 const connections = ref<{ id: string; name: string; database: string }[]>([]);
 const preview = ref<TablePreview | null>(null);
@@ -1852,7 +1831,51 @@ const running = ref(false);
 const excel = ref<ExcelImportResult | null>(null);
 const uploading = ref(false);
 
-const dayTimeOptions = ['00:00', '02:00', '06:00', '12:00'].map((t) => ({ label: t, value: t }));
+/** 编辑器「数据预览 / SQL 语句」分界线：拖动后记录像素高度，未拖动时沿用样式里的 46%。 */
+const previewPanelHeight = ref<number | null>(null);
+const previewPanelStyle = computed(() =>
+  previewPanelHeight.value ? { height: `${previewPanelHeight.value}px` } : {},
+);
+
+const onSplitDown = (event: PointerEvent) => {
+  const bar = event.currentTarget as HTMLElement | null;
+  const container = bar?.parentElement;
+  if (!bar || !container) return;
+  event.preventDefault();
+  // spec170：分界线捕获指针并屏蔽预览区鼠标事件，避免拖拽被表格/iframe 吞掉
+  try {
+    bar.setPointerCapture(event.pointerId);
+  } catch {
+    /* 合成事件或浏览器不支持时忽略 */
+  }
+  document.body.classList.add('lp-panelResizing');
+  const startTop = container.getBoundingClientRect().top;
+  const total = container.getBoundingClientRect().height;
+  const move = (moveEvent: PointerEvent) => {
+    const next = moveEvent.clientY - startTop;
+    const max = Math.max(220, total - 260);
+    previewPanelHeight.value = Math.min(Math.max(next, 160), max);
+  };
+  const up = (upEvent: PointerEvent) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+    try {
+      bar.releasePointerCapture(upEvent.pointerId);
+    } catch {
+      /* 未捕获时忽略 */
+    }
+    document.body.classList.remove('lp-panelResizing');
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+  document.body.style.cursor = 'row-resize';
+  document.body.style.userSelect = 'none';
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+};
+
 const connectionOptions = computed(() =>
   connections.value.map((item) => ({ label: `${item.name}（${item.database}）`, value: item.id })),
 );
@@ -1896,10 +1919,7 @@ const initEditor = (table?: DataTableItem) => {
   name.value = table?.name ?? '';
   connectionId.value = table?.connectionId ?? '';
   sqlText.value = table?.sqlText ?? '';
-  updateMode.value = table?.updateMode === '直连模式' ? '直连' : '抽取';
-  policy.value = 'minute';
-  minute.value = '60';
-  dayTime.value = '00:00';
+  previewPanelHeight.value = null;
   saving.value = false;
   preview.value = null;
   previewErrorText.value = '';
@@ -1941,6 +1961,33 @@ const editorTypeOf = (table: DataTableItem): EditorType => (table.dataType === '
 const openPreview = (table: DataTableItem) => {
   previewTable.value = table;
   selectedRowKeys.value = [];
+  expandToTable(table);
+};
+
+/** spec168：整行点击 = 点击左栏对应行（预览详情 + 左栏选中/展开） */
+const rowClick = (record: DataTableItem) => ({
+  onClick: (event: MouseEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('a,button,input,label,.ant-checkbox-wrapper,.ant-dropdown,.ant-tag,.lp-link,.lp-tableName')) {
+      return;
+    }
+    openPreview(record);
+  },
+});
+
+/** 左栏展开到数据表所在目录，保证选中态可见 */
+const expandToTable = (table: DataTableItem) => {
+  const clean = (table.folder || '').replace(/^\/+|\/+$/g, '');
+  const keys: string[] = ['all'];
+  if (clean) {
+    keys.push(clean);
+    let cursor = clean;
+    while (cursor.includes('/')) {
+      cursor = parentPathOf(cursor);
+      keys.push(cursor);
+    }
+  }
+  expandedKeys.value = Array.from(new Set([...expandedKeys.value, ...keys]));
 };
 
 const openCreate = (dataType: string) => {
@@ -2012,14 +2059,8 @@ const save = async () => {
   try {
     const dataType = type === 'sql' ? 'SQL数据表' : 'EXCEL数据表';
     const finalName = type === 'excel' ? name.value.trim() || excel.value?.name || 'EXCEL数据表' : name.value.trim();
-    const mode =
-      type === 'excel'
-        ? '直连模式'
-        : updateMode.value === '直连'
-          ? '直连模式'
-          : policy.value === 'minute'
-            ? `每${minute.value}分钟，自动抽取更新一次`
-            : `每天${dayTime.value}自动抽取更新一次`;
+    // spec168/S651：数据更新方式与策略统一为同步增量，不再由用户选择
+    const mode = '同步增量';
     const body: Partial<DataTableItem> = {
       name: finalName,
       folder: editing.value?.folder || currentFolder.value,
