@@ -23,6 +23,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -357,8 +358,193 @@ public class SchemaMetadataService {
         return result;
     }
 
-    private String latestUpdatedAt(List<SourceSchemaTableEntity> tables, Set<String> keep) {
-        String latest = "";
+    /**
+     * 单表关系网络：给定一张表，返回它引用了谁、谁引用了它（可按跳数向外展开）。
+     * 全部读平台元数据（source_schema_*），不连源库，供 ER 图聚焦与 MCP 取关系复用。
+     */
+    public Map<String, Object> relations(String database, String table, int depth) {
+        String db = database == null ? "" : database.trim();
+        String focusName = table == null ? "" : table.trim();
+        int hops = Math.max(1, Math.min(depth <= 0 ? 1 : depth, 3));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("database", db);
+        result.put("focus", focusName);
+        result.put("depth", hops);
+        result.put("source", "metadata");
+        result.put("nodes", List.of());
+        result.put("edges", List.of());
+        result.put("references", List.of());
+        result.put("referencedBy", List.of());
+        result.put("lookups", Map.of());
+        if (db.isEmpty() || focusName.isEmpty()) {
+            result.put("message", "数据库名与表名不能为空");
+            return result;
+        }
+
+        List<SourceSchemaTableEntity> allTables =
+                tableRepository.findByDatabaseNameOrderBySchemaNameAscTableNameAsc(db);
+        if (allTables.isEmpty()) {
+            result.put("message", "该库尚未同步元数据，请先在数据源数据里同步一次");
+            return result;
+        }
+        Map<String, String> aliasToKey = new LinkedHashMap<>();
+        Map<String, String> tableAliases = new LinkedHashMap<>();
+        for (com.anyvcentrallink.server.entity.DataSourceTableEntity item
+                : dataSourceTableRepository.findByDatabaseName(db)) {
+            if (item.getTableName() == null) {
+                continue;
+            }
+            String alias = item.getDisplayName() == null ? "" : item.getDisplayName().trim();
+            if (!alias.isEmpty()) {
+                tableAliases.put(item.getTableName(), alias);
+                aliasToKey.put(alias.toLowerCase(Locale.ROOT), item.getTableName());
+            }
+        }
+        String wanted = focusName;
+        int dot = wanted.lastIndexOf('.');
+        if (dot >= 0) {
+            wanted = wanted.substring(dot + 1);
+        }
+        wanted = wanted.replace("[", "").replace("]", "").replace("\"", "").trim();
+        String aliasKey = aliasToKey.get(wanted.toLowerCase(Locale.ROOT));
+        if (aliasKey != null) {
+            wanted = aliasKey;
+        }
+
+        Map<String, SourceSchemaTableEntity> byName = new LinkedHashMap<>();
+        String focusKey = null;
+        for (SourceSchemaTableEntity item : allTables) {
+            if (item.getTableName() == null) {
+                continue;
+            }
+            String itemKey = key(item.getSchemaName(), item.getTableName());
+            String lower = item.getTableName().toLowerCase(Locale.ROOT);
+            if (focusKey == null && lower.equals(wanted.toLowerCase(Locale.ROOT))) {
+                focusKey = itemKey;
+            }
+            if (!byName.containsKey(lower)) {
+                byName.put(lower, item);
+            }
+        }
+        if (focusKey == null) {
+            result.put("message", "未找到表「" + focusName + "」的元数据（可能是视图或尚未同步）");
+            return result;
+        }
+
+        List<SourceSchemaRelationEntity> allRelations = relationRepository.findByDatabaseName(db);
+        Set<String> visited = new LinkedHashSet<>();
+        visited.add(focusKey);
+        List<String> frontier = new ArrayList<>(List.of(focusKey));
+        for (int level = 0; level < hops; level++) {
+            List<String> next = new ArrayList<>();
+            for (SourceSchemaRelationEntity relation : allRelations) {
+                String from = key(relation.getFromSchema(), relation.getFromTable());
+                String to = key(relation.getToSchema(), relation.getToTable());
+                if (frontier.contains(from) && visited.add(to)) {
+                    next.add(to);
+                } else if (frontier.contains(to) && visited.add(from)) {
+                    next.add(from);
+                }
+                if (visited.size() >= 60) {
+                    break;
+                }
+            }
+            if (next.isEmpty()) {
+                break;
+            }
+            frontier = next;
+        }
+
+        Map<String, String> dictionaryNames = new LinkedHashMap<>();
+        for (DataDictionaryEntity item : dictionaryRepository.findByDatabaseName(db)) {
+            if (item.getTableName() != null && item.getFieldName() != null) {
+                dictionaryNames.put(key(item.getTableName(), item.getFieldName()), text(item.getChineseName()));
+            }
+        }
+        Map<String, List<Map<String, Object>>> columnsByTable = new LinkedHashMap<>();
+        for (String item : visited) {
+            String[] parts = item.split("\u0001", 2);
+            for (SourceSchemaColumnEntity column : columnRepository
+                    .findByDatabaseNameAndSchemaNameAndTableNameOrderByOrdinalAsc(db, parts[0], parts[1])) {
+                Map<String, Object> columnNode = new LinkedHashMap<>();
+                columnNode.put("name", column.getColumnName());
+                columnNode.put("type", column.getDataType());
+                columnNode.put("pk", Boolean.TRUE.equals(column.getIsPk()));
+                columnNode.put("nullable", Boolean.TRUE.equals(column.getNullable()));
+                columnNode.put("chineseName", dictionaryNames.getOrDefault(
+                        key(parts[1], column.getColumnName()), ""));
+                columnsByTable.computeIfAbsent(item, k -> new ArrayList<>()).add(columnNode);
+            }
+        }
+
+        List<Map<String, Object>> nodes = new ArrayList<>();
+        for (String item : visited) {
+            String[] parts = item.split("\u0001", 2);
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("schema", parts[0]);
+            node.put("table", parts[1]);
+            node.put("key", item);
+            node.put("alias", tableAliases.getOrDefault(parts[1], parts[1]));
+            node.put("focus", item.equals(focusKey));
+            node.put("columns", columnsByTable.getOrDefault(item, List.of()));
+            nodes.add(node);
+        }
+
+        List<Map<String, Object>> edges = new ArrayList<>();
+        List<Map<String, Object>> references = new ArrayList<>();
+        List<Map<String, Object>> referencedBy = new ArrayList<>();
+        Map<String, Object> lookups = new LinkedHashMap<>();
+        for (SourceSchemaRelationEntity relation : allRelations) {
+            String from = key(relation.getFromSchema(), relation.getFromTable());
+            String to = key(relation.getToSchema(), relation.getToTable());
+            if (!visited.contains(from) || !visited.contains(to)) {
+                continue;
+            }
+            Map<String, Object> edge = new LinkedHashMap<>();
+            edge.put("name", relation.getForeignKeyName());
+            edge.put("from", from);
+            edge.put("fromColumn", relation.getFromColumn());
+            edge.put("to", to);
+            edge.put("toColumn", relation.getToColumn());
+            edge.put("inferred", relation.getForeignKeyName() != null
+                    && relation.getForeignKeyName().startsWith("INFER_"));
+            edges.add(edge);
+            String fromTable = relation.getFromTable();
+            String toTable = relation.getToTable();
+            if (from.equals(focusKey)) {
+                Map<String, Object> ref = new LinkedHashMap<>();
+                ref.put("column", relation.getFromColumn());
+                ref.put("toTable", toTable);
+                ref.put("toAlias", tableAliases.getOrDefault(toTable, toTable));
+                ref.put("toColumn", relation.getToColumn());
+                ref.put("inferred", edge.get("inferred"));
+                references.add(ref);
+                if (relation.getFromColumn() != null && !lookups.containsKey(relation.getFromColumn())) {
+                    lookups.put(relation.getFromColumn(), toTable);
+                }
+            }
+            if (to.equals(focusKey)) {
+                Map<String, Object> child = new LinkedHashMap<>();
+                child.put("table", fromTable);
+                child.put("alias", tableAliases.getOrDefault(fromTable, fromTable));
+                child.put("column", relation.getFromColumn());
+                child.put("toColumn", relation.getToColumn());
+                child.put("inferred", edge.get("inferred"));
+                referencedBy.add(child);
+            }
+        }
+
+        result.put("focus", wanted);
+        result.put("nodes", nodes);
+        result.put("edges", edges);
+        result.put("references", references);
+        result.put("referencedBy", referencedBy);
+        result.put("lookups", lookups);
+        result.put("truncated", visited.size() >= 60);
+        return result;
+    }
+
+    private String latestUpdatedAt(List<SourceSchemaTableEntity> tables, Set<String> keep) {        String latest = "";
         for (SourceSchemaTableEntity table : tables) {
             if (!keep.contains(key(table.getSchemaName(), table.getTableName())) || table.getUpdatedAt() == null) {
                 continue;
@@ -452,6 +638,74 @@ public class SchemaMetadataService {
                 if (inferred > 20000) {
                     return;
                 }
+            }
+        }
+        inferByColumnReference(tables, columns, relations, inferred);
+    }
+
+    /**
+     * 通用 SQL 库引用推断：列 XxxId → 表 Xxx / Xxxs / T_Xxx / TB_Xxx（同 schema）。
+     * 只在「唯一命中 + 目标表有同名列或 id 主键」时连边，标记 INFER_PK，避免乱连。
+     */
+    private void inferByColumnReference(List<Map<String, String>> tables, List<Map<String, Object>> columns,
+                                        List<Map<String, String>> relations, int inferred) {
+        Map<String, Map<String, String>> byName = new LinkedHashMap<>();
+        for (Map<String, String> table : tables) {
+            String schema = table.get("schema");
+            String name = table.get("table");
+            byName.putIfAbsent(schema.toLowerCase(Locale.ROOT) + "|" + name.toLowerCase(Locale.ROOT), table);
+        }
+        Map<String, Set<String>> columnIndex = new HashMap<>();
+        for (Map<String, Object> column : columns) {
+            String tableKey = key(String.valueOf(column.get("schema")), String.valueOf(column.get("table")))
+                    .toLowerCase(Locale.ROOT);
+            columnIndex.computeIfAbsent(tableKey, k -> new LinkedHashSet<>())
+                    .add(String.valueOf(column.get("name")).toLowerCase(Locale.ROOT));
+        }
+        Set<String> linked = new HashSet<>();
+        for (Map<String, String> relation : relations) {
+            linked.add((relation.get("fromTable") + "." + relation.get("fromColumn")).toLowerCase(Locale.ROOT));
+        }
+        for (Map<String, Object> column : columns) {
+            String schema = String.valueOf(column.get("schema"));
+            String tableName = String.valueOf(column.get("table"));
+            String columnName = String.valueOf(column.get("name"));
+            String lower = columnName.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith("id") || lower.length() <= 3) {
+                continue;
+            }
+            String base = lower.substring(0, lower.length() - 2);
+            if (GENERIC_ENTITIES.contains(base)) {
+                continue;
+            }
+            if (linked.contains((tableName + "." + columnName).toLowerCase(Locale.ROOT))) {
+                continue;
+            }
+            List<Map<String, String>> matched = new ArrayList<>();
+            for (String candidate : List.of(base, base + "s", "t_" + base, "tb_" + base)) {
+                Map<String, String> target = byName.get(schema.toLowerCase(Locale.ROOT) + "|" + candidate);
+                if (target == null || target.get("table").equalsIgnoreCase(tableName)) {
+                    continue;
+                }
+                Set<String> targetColumns = columnIndex.get(
+                        key(target.get("schema"), target.get("table")).toLowerCase(Locale.ROOT));
+                if (targetColumns == null) {
+                    continue;
+                }
+                if (!targetColumns.contains(lower) && !targetColumns.contains("id")) {
+                    continue;
+                }
+                matched.add(target);
+            }
+            if (matched.size() != 1) {
+                continue;
+            }
+            relations.add(relation("INFER_PK", Map.of("schema", schema, "table", tableName), columnName,
+                    matched.get(0), lower));
+            linked.add((tableName + "." + columnName).toLowerCase(Locale.ROOT));
+            inferred++;
+            if (inferred > 20000) {
+                return;
             }
         }
     }

@@ -166,6 +166,14 @@ public class DataSourceController {
         return schemaMetadataService.graph(database, keyword, limit);
     }
 
+    /** 单表关系网络：该表引用了谁、谁引用了它，可按跳数展开；只读平台元数据。 */
+    @GetMapping("/metadata/relations")
+    public Map<String, Object> metadataRelations(@RequestParam String database,
+                                                 @RequestParam String table,
+                                                 @RequestParam(defaultValue = "1") int depth) {
+        return schemaMetadataService.relations(database, table, depth);
+    }
+
     @PostMapping
     public DataSourceTableEntity create(@RequestBody DataSourceTableEntity body) {
         if (body.getTableName() == null || body.getTableName().isBlank()) {

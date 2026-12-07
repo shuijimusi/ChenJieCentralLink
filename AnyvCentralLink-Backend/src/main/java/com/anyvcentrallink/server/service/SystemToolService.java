@@ -29,6 +29,7 @@ public class SystemToolService {
     private final AccountSetService accountSetService;
     private final TableAliasService tableAliasService;
     private final SourceTableEnsureService ensureService;
+    private final SchemaMetadataService schemaMetadataService;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
@@ -40,6 +41,9 @@ public class SystemToolService {
         }
         if ("save_pkl".equals(toolName)) {
             return save(params, userName);
+        }
+        if ("table_relations".equals(toolName)) {
+            return tableRelations(params, userName);
         }
         throw new IllegalArgumentException("未知系统工具: " + toolName);
     }
@@ -164,8 +168,77 @@ public class SystemToolService {
         return result;
     }
 
-    /** 多账套未指定时的统一返回：列出可选账套，让智能体下一轮带上 accountSet。 */
-    private Map<String, Object> needAccountSet(String hint, List<Map<String, Object>> all) {
+    /** 工具三：取某张表的关系网络（引用了谁、谁引用它），只读平台元数据，不连源库。 */
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> tableRelations(Map<String, Object> params, String userName) {
+        String requested = firstText(params.get("accountSet"), params.get("account_set"));
+        String database = firstText(params.get("database"));
+        String table = firstText(params.get("table"));
+        if (table.isEmpty()) {
+            return message("table 不能为空");
+        }
+        List<Map<String, Object>> all = accountSetService.catalog();
+        AccountSetService.AccountSet account;
+        if (!requested.isEmpty()) {
+            account = accountSetService.find(requested);
+            if (account == null) {
+                return unknownAccountSet(requested, all);
+            }
+            database = account.database();
+        } else if (!database.isEmpty()) {
+            account = accountSetService.findByDatabase(database);
+        } else {
+            if (all.isEmpty()) {
+                return message("尚未配置账套：请先在「数据库连接」中接入各账套库并填写账套编码/名称。");
+            }
+            if (all.size() > 1) {
+                return needAccountSet("检测到多个账套，请先指定 accountSet 或 database", all);
+            }
+            account = accountSetService.find(String.valueOf(all.get(0).get("code")));
+            database = account.database();
+        }
+        int depth = intValue(params.get("depth"), 1);
+        Map<String, Object> result = new LinkedHashMap<>(
+                schemaMetadataService.relations(database, table, depth));
+        result.put("tool", "table_relations");
+        result.put("accountSet", account == null ? "" : account.code());
+        result.put("accountSetName", account == null ? "" : account.name());
+
+        // 字段权限：不可见字段整列从节点里剔除，与 query_pkl 同口径
+        Set<String> roles = permissionService.resolveRoles(userName);
+        Object rawNodes = result.get("nodes");
+        List<String> hidden = new ArrayList<>();
+        if (rawNodes instanceof List<?> list) {
+            for (Object rawNode : list) {
+                if (!(rawNode instanceof Map<?, ?> node)) {
+                    continue;
+                }
+                String nodeTable = String.valueOf(node.get("table"));
+                Map<String, Set<String>> rules = permissionService.rulesFor(database, nodeTable);
+                List<Map<String, Object>> visible = new ArrayList<>();
+                Object rawColumns = node.get("columns");
+                if (rawColumns instanceof List<?> columns) {
+                    for (Object rawColumn : columns) {
+                        if (!(rawColumn instanceof Map<?, ?> column)) {
+                            continue;
+                        }
+                        String name = String.valueOf(column.get("name"));
+                        Set<String> allowed = rules.get(name.toLowerCase(Locale.ROOT));
+                        if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
+                            hidden.add(nodeTable + "." + name);
+                            continue;
+                        }
+                        visible.add((Map<String, Object>) column);
+                    }
+                }
+                ((Map<String, Object>) node).put("columns", visible);
+            }
+        }
+        result.put("hiddenFields", hidden);
+        return result;
+    }
+
+    /** 多账套未指定时的统一返回：列出可选账套，让智能体下一轮带上 accountSet。 */    private Map<String, Object> needAccountSet(String hint, List<Map<String, Object>> all) {
         Map<String, Object> result = message(hint + "；可选账套：" + accountListText(all));
         result.put("needAccountSet", true);
         result.put("accountSets", all);

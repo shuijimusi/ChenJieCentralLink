@@ -194,6 +194,37 @@ export interface SchemaGraphResult {
   syncedAt: string;
 }
 
+/** 单表关系网络：以一张表为中心，含它引用了谁、谁引用了它。 */
+export interface SchemaRelationRef {
+  column: string;
+  toTable: string;
+  toAlias: string;
+  toColumn: string;
+  inferred: boolean;
+}
+
+export interface SchemaRelationChild {
+  table: string;
+  alias: string;
+  column: string;
+  toColumn: string;
+  inferred: boolean;
+}
+
+export interface SchemaRelationResult {
+  database: string;
+  focus: string;
+  depth: number;
+  source: string;
+  nodes: SchemaGraphNode[];
+  edges: SchemaGraphEdge[];
+  references: SchemaRelationRef[];
+  referencedBy: SchemaRelationChild[];
+  lookups: Record<string, string>;
+  truncated: boolean;
+  message?: string;
+}
+
 export interface SchemaSyncResult {
   database: string;
   connectionName: string;
@@ -687,6 +718,8 @@ export const dataSourceApi = {
     post<SchemaSyncResult>(`/api/data-source-tables/metadata/sync${qs({ connectionId })}`),
   metadataGraph: (params: { database: string; keyword?: string; limit?: number }) =>
     get<SchemaGraphResult>(`/api/data-source-tables/metadata/graph${qs(params)}`),
+  metadataRelations: (params: { database: string; table: string; depth?: number }) =>
+    get<SchemaRelationResult>(`/api/data-source-tables/metadata/relations${qs(params)}`),
 };
 
 export const syncLogApi = {

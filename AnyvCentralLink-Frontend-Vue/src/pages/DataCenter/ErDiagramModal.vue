@@ -34,6 +34,20 @@
       </div>
     </div>
     <div
+      v-if="focusTable"
+      style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12px; color: #1f2d3d"
+    >
+      <a-tag color="blue">聚焦：{{ focusTitle }}</a-tag>
+      <span>引用 {{ focusRefs.length }} 张 · 被引用 {{ focusChildren.length }} 张</span>
+      <a-select v-model:value="focusDepth" size="small" style="width: 96px" @change="() => void load()">
+        <a-select-option :value="1">1 跳</a-select-option>
+        <a-select-option :value="2">2 跳</a-select-option>
+        <a-select-option :value="3">3 跳</a-select-option>
+      </a-select>
+      <a-button size="small" @click="clearFocus">查看全库</a-button>
+      <span style="color: rgba(26, 26, 26, 0.4)">点击任意表可继续聚焦</span>
+    </div>
+    <div
       style="
         border: 1px solid #ececf0;
         border-radius: 8px;
@@ -65,7 +79,13 @@
           <path :d="edge.path" fill="none" stroke="#c2c2cc" stroke-width="1.2" marker-end="url(#er-arrow)" />
           <title>{{ edge.title }}</title>
         </g>
-        <g v-for="box in nodeBoxes" :key="box.node.key" :transform="`translate(${box.pos.x},${box.pos.y})`">
+        <g
+          v-for="box in nodeBoxes"
+          :key="box.node.key"
+          :transform="`translate(${box.pos.x},${box.pos.y})`"
+          style="cursor: pointer"
+          @click="focusOn(box.node.table)"
+        >
           <rect :width="box.pos.w" :height="box.pos.h" :rx="6" fill="#fff" stroke="#d9d9e3" stroke-width="1" />
           <path
             :d="`M 0 6 Q 0 0 6 0 L ${box.pos.w - 6} 0 Q ${box.pos.w} 0 ${box.pos.w} 6 L ${box.pos.w} ${HEADER_HEIGHT} L 0 ${HEADER_HEIGHT} Z`"
@@ -104,7 +124,13 @@
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { message } from 'ant-design-vue';
 import { ReloadOutlined } from '@ant-design/icons-vue';
-import { dataSourceApi, type SchemaGraphNode, type SchemaGraphResult } from '../../api';
+import {
+  dataSourceApi,
+  type SchemaGraphNode,
+  type SchemaGraphResult,
+  type SchemaRelationChild,
+  type SchemaRelationRef,
+} from '../../api';
 
 const NODE_WIDTH = 240;
 const COL_GAP = 120;
@@ -126,11 +152,49 @@ const syncing = ref(false);
 const keyword = ref('');
 const autoRefresh = ref(true);
 const zoom = ref(1);
+/** 聚焦模式：以一张表为中心展开关系网络（引用 / 被引用），为空时展示全库。 */
+const focusTable = ref('');
+const focusTitle = ref('');
+const focusDepth = ref(1);
+const focusRefs = ref<SchemaRelationRef[]>([]);
+const focusChildren = ref<SchemaRelationChild[]>([]);
+
+const focusOn = (table: string) => {
+  focusTable.value = table;
+  void load();
+};
+
+const clearFocus = () => {
+  focusTable.value = '';
+  focusRefs.value = [];
+  focusChildren.value = [];
+  focusTitle.value = '';
+  void load();
+};
 
 const load = async (silent = false) => {
   if (!props.database) return;
   if (!silent) loading.value = true;
   try {
+    if (focusTable.value) {
+      const result = await dataSourceApi.metadataRelations({
+        database: props.database,
+        table: focusTable.value,
+        depth: focusDepth.value,
+      });
+      graph.value = {
+        database: result.database,
+        nodes: result.nodes ?? [],
+        edges: result.edges ?? [],
+        truncated: Boolean(result.truncated),
+        syncedAt: '',
+      };
+      focusRefs.value = result.references ?? [];
+      focusChildren.value = result.referencedBy ?? [];
+      focusTitle.value = result.focus || focusTable.value;
+      if (result.message) message.warning(result.message);
+      return;
+    }
     graph.value = await dataSourceApi.metadataGraph({
       database: props.database,
       keyword: keyword.value || undefined,
@@ -147,6 +211,10 @@ watch([() => props.open, () => props.database], ([open]) => {
   if (!open) return;
   keyword.value = '';
   zoom.value = 1;
+  focusTable.value = '';
+  focusRefs.value = [];
+  focusChildren.value = [];
+  focusTitle.value = '';
   void load();
 });
 
