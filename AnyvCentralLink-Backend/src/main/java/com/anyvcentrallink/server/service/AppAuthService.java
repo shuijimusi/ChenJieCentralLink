@@ -54,9 +54,18 @@ public class AppAuthService {
         return roles;
     }
 
-    /** 动作权限：管理员全放行；未配置的动作只有 list/detail 放行。 */
+    /**
+     * 只有用户名、没有配置任何角色的运行用户按「最宽」处理：
+     * 门户只带 UserName（Name / Department / Role 为空）时也能看到全部数据，
+     * 不再落到 self 范围返回 0 行；有角色的用户仍按应用配置判定。
+     */
+    public boolean isUnrestricted(UserEntity user) {
+        return isAdmin(user) || (user != null && roles(user).isEmpty());
+    }
+
+    /** 动作权限：管理员/无角色用户全放行；其余按应用的动作角色配置。 */
     public boolean can(JsonNode resource, String action, UserEntity user) {
-        if (isAdmin(user)) {
+        if (isUnrestricted(user)) {
             return true;
         }
         Set<String> allowed = new LinkedHashSet<>();
@@ -83,9 +92,9 @@ public class AppAuthService {
         }
     }
 
-    /** 数据范围：all / dept / self；管理员固定 all。 */
+    /** 数据范围：all / dept / self；管理员与无角色用户固定 all。 */
     public String scope(JsonNode resource, UserEntity user) {
-        if (isAdmin(user)) {
+        if (isUnrestricted(user)) {
             return "all";
         }
         JsonNode scopes = resource.path("scope");
@@ -106,7 +115,7 @@ public class AppAuthService {
     }
 
     public boolean visible(JsonNode resource, String field, UserEntity user) {
-        if (isAdmin(user)) {
+        if (isUnrestricted(user)) {
             return true;
         }
         JsonNode rule = resource.path("fieldRules").path(field);
@@ -119,7 +128,7 @@ public class AppAuthService {
     }
 
     public boolean writable(JsonNode resource, String field, UserEntity user) {
-        if (isAdmin(user)) {
+        if (isUnrestricted(user)) {
             return true;
         }
         JsonNode rule = resource.path("fieldRules").path(field);
@@ -131,9 +140,9 @@ public class AppAuthService {
         return allowed.contains("*") || !java.util.Collections.disjoint(allowed, roles(user));
     }
 
-    /** 字段脱敏：未配置 mask 或用户命中 unmask 时原样返回。 */
+    /** 字段脱敏：未配置 mask 或用户命中 unmask 时原样返回；无角色用户不脱敏。 */
     public Object mask(JsonNode resource, String field, Object value, UserEntity user) {
-        if (value == null || isAdmin(user)) {
+        if (value == null || isUnrestricted(user)) {
             return value;
         }
         JsonNode rule = resource.path("fieldRules").path(field);

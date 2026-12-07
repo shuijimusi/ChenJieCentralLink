@@ -37,6 +37,7 @@ public class ConnectionController {
     private final com.anyvcentrallink.server.service.SchemaMetadataService schemaMetadataService;
     /** spec176：删连接时连带清理它引入的 pkl、数据源数据与企业数据。 */
     private final com.anyvcentrallink.server.service.ConnectionCleanupService cleanupService;
+    private final com.anyvcentrallink.server.service.KingdeeClient kingdeeClient;
 
     /** 保存连接后立刻在后台拉取该库的元数据（表名/列名/别名），首轮全量、之后增量。 */
     private void syncMetadataAsync(String connectionId) {
@@ -45,6 +46,11 @@ public class ConnectionController {
         }
         java.util.concurrent.CompletableFuture.runAsync(() -> {
             try {
+                DataConnectionEntity conn = repo.findById(connectionId).orElse(null);
+                // 金蝶走 WebAPI，没有可读的物理表结构，跳过 JDBC 元数据同步
+                if (jdbc.isKingdee(conn)) {
+                    return;
+                }
                 schemaMetadataService.sync(connectionId);
             } catch (Exception ignored) {
                 // 源库暂时不可达时不阻塞连接保存，定时任务会继续增量重试
@@ -111,7 +117,13 @@ public class ConnectionController {
             body.setCategory(body.getType() != null && body.getType().toLowerCase().contains("金蝶")
                     ? "kingdee" : "database");
         }
-        body.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        if ("kingdee".equalsIgnoreCase(body.getCategory())) {
+            body.setType("金蝶云星空");
+            body.setPort("");
+        }
+        body.setSyncMode("kingdee".equalsIgnoreCase(body.getCategory())
+                ? com.anyvcentrallink.server.common.SyncMode.WATERMARK
+                : com.anyvcentrallink.server.common.SyncMode.CDC);
         // SQL 类型：SELECT 写死开启，其余按勾选；没选过时按仅 SELECT 处理
         body.setSqlTypes(com.anyvcentrallink.server.common.SqlTypes.normalize(body.getSqlTypes()));
         if (body.getCreator() == null) {
@@ -144,8 +156,13 @@ public class ConnectionController {
         }
         existing.setName(existing.getName().trim());
         ensureUniqueName(existing.getName(), existing.getId());
-        // 历史连接保存时一律归一到 CDC
-        existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        // 历史连接保存时一律归一到 CDC；金蝶连接按表单水位增量，不进 CDC
+        if (jdbc.isKingdee(existing)) {
+            existing.setCategory("kingdee");
+            existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.WATERMARK);
+        } else {
+            existing.setSyncMode(com.anyvcentrallink.server.common.SyncMode.CDC);
+        }
         existing.setSqlTypes(com.anyvcentrallink.server.common.SqlTypes.normalize(existing.getSqlTypes()));
         existing.setUpdatedAt(TimeUtil.now());
         DataConnectionEntity saved = repo.save(existing);
@@ -179,7 +196,17 @@ public class ConnectionController {
     @PostMapping("/{id}/test")
     public boolean test(@PathVariable String id) {
         DataConnectionEntity conn = find(id);
-        boolean ok = jdbc.testConnection(id);
+        boolean ok;
+        if (jdbc.isKingdee(conn)) {
+            try {
+                kingdeeClient.test(conn);
+                ok = true;
+            } catch (Exception e) {
+                ok = false;
+            }
+        } else {
+            ok = jdbc.testConnection(id);
+        }
         conn.setStatus(ok ? "ok" : "error");
         conn.setUpdatedAt(TimeUtil.now());
         repo.save(conn);
@@ -189,7 +216,24 @@ public class ConnectionController {
     /** 表单直测：未保存的新连接按当前表单配置测试，成功后不落库。 */
     @PostMapping("/test")
     public boolean testDraft(@RequestBody DataConnectionEntity body) {
+        if (jdbc.isKingdee(body)) {
+            try {
+                kingdeeClient.test(withStoredSecret(body));
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
         return jdbc.testConnection(withStoredPassword(body));
+    }
+
+    /** 金蝶连接未重输应用密钥时，用库里已保存的密钥做测试。 */
+    private DataConnectionEntity withStoredSecret(DataConnectionEntity body) {
+        if (body.getId() != null && !body.getId().isBlank()
+                && (body.getPassword() == null || body.getPassword().isBlank())) {
+            repo.findById(body.getId()).ifPresent(existing -> body.setPassword(existing.getPassword()));
+        }
+        return body;
     }
 
     /** 编辑态未重输密码时，用库里已保存的密码做测试。 */

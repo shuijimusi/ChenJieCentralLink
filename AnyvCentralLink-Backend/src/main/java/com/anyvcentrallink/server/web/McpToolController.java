@@ -58,6 +58,11 @@ public class McpToolController {
         if (Filters.present(status)) {
             String value = status.trim();
             spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), value));
+        } else {
+            // 已归档的旧系统工具（合并进 search_datasheets / fetch_table_data 后）不在列表展示，调用日志仍可追溯
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.isNull(root.get("status")),
+                    cb.notEqual(root.get("status"), "archived")));
         }
         if (Filters.present(toolType)) {
             String value = toolType.trim();

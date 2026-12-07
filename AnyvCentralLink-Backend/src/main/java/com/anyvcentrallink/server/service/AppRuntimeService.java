@@ -62,11 +62,14 @@ public class AppRuntimeService {
         return app;
     }
 
-    /** 四个参数名必须全部出现，值可以为空。 */
+    /**
+     * 只强制用户名：只要 UserName 有值，Name / Department / Role 为空或缺省都按空值处理，
+     * 不再因为少传参数直接报错；身份字段缺失时由运行时按「无角色=最宽」放开数据范围。
+     */
     public void validateParams(String userName, String name, String department, String role) {
-        if (userName == null || name == null || department == null || role == null) {
+        if (userName == null || userName.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "缺少必要参数：UserName、Name、Department、Role 必须全部携带（可以为空）");
+                    "缺少必要参数：UserName 必须携带（Name、Department、Role 可以为空）");
         }
     }
 

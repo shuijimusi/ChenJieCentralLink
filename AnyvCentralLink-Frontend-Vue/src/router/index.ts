@@ -26,6 +26,7 @@ const UsersPage = () => import('../pages/Settings/UsersPage.vue');
 const PermissionsPage = () => import('../pages/Settings/PermissionsPage.vue');
 const OrganizationPage = () => import('../pages/Settings/OrganizationPage.vue');
 const DataConnectionsPage = () => import('../pages/Settings/DataConnectionsPage.vue');
+const ThirdPartyConnectionsPage = () => import('../pages/Settings/ThirdPartyConnectionsPage.vue');
 const EnterpriseDataPage = () => import('../pages/DataCenter/EnterpriseDataPage.vue');
 const SourceDataPage = () => import('../pages/DataCenter/SourceDataPage.vue');
 const CustomDataPage = () => import('../pages/DataCenter/CustomDataPage.vue');
@@ -118,6 +119,7 @@ const children: RouteRecordRaw[] = [
   { path: 'settings/permissions', component: PermissionsPage },
   { path: 'settings/organization', component: OrganizationPage },
   { path: 'settings/data-connections', component: DataConnectionsPage },
+  { path: 'settings/thirdparty-connections', component: ThirdPartyConnectionsPage },
   { path: 'settings/dicts', component: DictsPage },
   { path: 'settings/configs', component: ConfigsPage },
   { path: 'settings/notices', component: NoticesPage },

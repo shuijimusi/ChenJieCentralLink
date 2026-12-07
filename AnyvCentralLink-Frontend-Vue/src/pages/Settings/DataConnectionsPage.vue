@@ -171,10 +171,12 @@
         <a-form-item label="用户名" name="username">
           <a-input v-model:value="form.username" placeholder="请输入用户名" />
         </a-form-item>
-        <a-form-item label="密码" name="password">
+        <a-form-item label="密码" name="password" :rules="editing ? [] : [{ required: true, message: '请输入密码' }]">
           <a-input-password
             v-model:value="form.password"
-            :placeholder="editing ? (editing.passwordMask ? `${editing.passwordMask}（已保存，留空不修改）` : '不修改请留空') : '请输入密码'"
+            :visibility-toggle="false"
+            allow-clear
+            :placeholder="editing ? '留空不修改' : '请输入密码'"
           />
         </a-form-item>
         <a-form-item label="数据库名称" name="database" :rules="[{ required: true, message: '请输入数据库名称' }]">
@@ -350,6 +352,8 @@ const page = ref(1);
 const pageSize = ref(20);
 const modalOpen = ref(false);
 const editing = ref<ConnectionItem | null>(null);
+/** 编辑态回填的密码掩码：只用于展示，提交时替换为空表示不修改。 */
+const PASSWORD_MASK = '••••••••';
 const form = reactive<Record<string, any>>({});
 const formRef = ref<any>(null);
 const dragOffset = reactive({ x: 0, y: 0 });
@@ -539,6 +543,7 @@ const openEdit = (record: ConnectionItem) => {
   resetForm({
     ...record,
     ...parseSyncOptions(record),
+    password: record.passwordMask ? PASSWORD_MASK : '',
     syncMode: 'CDC',
     sqlTypes: String(record.sqlTypes || 'SELECT')
       .split(',')
@@ -564,7 +569,7 @@ const draftPayload = (): Partial<ConnectionItem> => ({
   host: form.host,
   port: form.port,
   username: form.username,
-  password: form.password,
+  password: form.password === PASSWORD_MASK ? '' : form.password,
   database: form.database,
 });
 
@@ -666,6 +671,9 @@ const submit = async () => {
     return;
   }
   const values: Record<string, any> = { ...form };
+  if (values.password === PASSWORD_MASK) {
+    values.password = '';
+  }
   const { intervalSeconds } = values;
   delete values.intervalSeconds;
   delete values.retentionDays;

@@ -30,6 +30,8 @@ public class SourceTableEnsureService {
     private final JdbcSupport jdbc;
     private final PklService pklService;
     private final LightMqService lightMq;
+    private final KingdeeSyncService kingdeeSyncService;
+    private final KingdeeCatalogService kingdeeCatalogService;
 
     /** 查询入口等待首次全量的最长时间，超时后按「暂无数据」返回，数据随后补齐。 */
     @Value("${anyvcentrallink.datasource.ensure-wait-ms:15000}")
@@ -60,11 +62,16 @@ public class SourceTableEnsureService {
 
     /** 按连接 + 库 + 表保证源表已接入且 pkl 可用。 */
     public EnsureResult ensure(DataConnectionEntity conn, String database, String schema, String table) {
-        String db = database == null || database.isBlank() ? conn.getDatabase() : database.trim();
+        String db = database == null || database.isBlank() ? effectiveDatabase(conn) : database.trim();
         String tb = table == null ? "" : table.trim();
         String schemaName = schema == null || schema.isBlank() ? "dbo" : schema.trim();
         if (tb.isEmpty()) {
             return new EnsureResult(false, false, false, db, tb, null, "表名不能为空");
+        }
+        if (jdbc.isKingdee(conn)) {
+            KingdeeSyncService.EnsureOutcome outcome = kingdeeSyncService.ensureForm(conn, db, tb);
+            return new EnsureResult(outcome.ready(), outcome.autoJoined(), !outcome.ready(),
+                    db, tb, outcome.tableId(), outcome.message());
         }
         if (!jdbc.isBusinessTable(conn, schemaName, tb)) {
             return new EnsureResult(false, false, false, db, tb, null,
@@ -147,12 +154,21 @@ public class SourceTableEnsureService {
         return tableRepository.save(entity);
     }
 
+    /** 连接对应的库名：金蝶取「账套库名」，其余取连接配置的 database。 */
+    private String effectiveDatabase(DataConnectionEntity conn) {
+        if (jdbc.isKingdee(conn)) {
+            return kingdeeCatalogService.database(conn);
+        }
+        return conn.getDatabase();
+    }
+
     private DataConnectionEntity connectionByDatabase(String database) {
         for (DataConnectionEntity conn : connectionRepository.findAll()) {
             if ("internal".equalsIgnoreCase(conn.getCategory())) {
                 continue;
             }
-            if (conn.getDatabase() != null && conn.getDatabase().equalsIgnoreCase(database)) {
+            String db = effectiveDatabase(conn);
+            if (db != null && db.equalsIgnoreCase(database)) {
                 return conn;
             }
         }

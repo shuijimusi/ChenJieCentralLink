@@ -59,42 +59,62 @@ public class McpService {
 
     @PostConstruct
     public void init() {
-        seedSetting("mcp.preview_rows", "20", "MCP 查询默认返回预览行数");
+        seedSetting("mcp.preview_rows", "3", "fetch_table_data 返回的预览行数（默认 3 行）");
         seedSetting("mcp.cell_max_chars", "100", "MCP 返回单元格最大字符数");
         seedSetting("mcp.script_dir", defaultScriptDir, "MCP 工具脚本目录（可被页面参数覆盖）");
+        seedSetting("mcp.script_root", defaultScriptDir, "会话脚本根目录：工具入参 scriptDir 必须位于该目录下");
+        // 旧默认 20 行对齐到 3 行；用户改过的值不覆盖
+        settingRepository.findById("mcp.preview_rows").ifPresent(item -> {
+            boolean changed = false;
+            if ("20".equals(item.getValue())) {
+                item.setValue("3");
+                changed = true;
+            }
+            if (!"fetch_table_data 返回的预览行数（默认 3 行）".equals(item.getDescription())) {
+                item.setDescription("fetch_table_data 返回的预览行数（默认 3 行）");
+                changed = true;
+            }
+            if (changed) {
+                settingRepository.save(item);
+            }
+        });
         seedSetting("mcp.cleanup_minutes", "1440", "临时脚本/会话文件定时清理间隔（分钟）");
         seedSetting("mcp.session_ttl_minutes", "60", "会话有效时长（分钟）");
         seedSetting("mcp.timeout_seconds", "60", "工具执行超时时间（秒）");
-        seedSetting("mcp.self_evolution_enabled", "1", "是否开启调用自进化（常用查询沉淀）");
+        // 自进化对系统工具常开，不再提供开关：清掉历史遗留的开关参数
+        settingRepository.findById("mcp.self_evolution_enabled").ifPresent(settingRepository::delete);
         seedSetting("mcp.portal.base_url", "", "企业门户地址（纯 IP:端口，不带路由）");
         seedSetting("mcp.portal.username", "", "企业门户登录账号");
         seedSetting("mcp.portal.password", "", "企业门户登录密码（只写不读，留空表示不修改）");
         seedSetting("mcp.portal.publish_base_url", "", "应用发布外网地址（门户可访问的域名，不带 /app-publish）");
         seedSetting("mcp.portal.folder_id", "1", "企业门户外链默认目录 ID（根目录为 1）");
         seedSetting("mcp.portal.timeout_seconds", "15", "企业门户接口超时时间（秒）");
-        seedSystemTool("resolve_skill", "技能表解析", "工具一：按账套 + 技能名命中历史在用表；未命中按关键词在账套库内搜索候选表。",
-                "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码（如 JHYH/LST/THYH）；多账套时必填，也可在 MCP 地址上用 AccountSet= 传默认值\"},"
-                        + "{\"name\":\"skillName\",\"type\":\"string\",\"required\":false,\"description\":\"技能名称（智能体所选技能）\"},"
-                        + "{\"name\":\"keyword\",\"type\":\"string\",\"required\":false,\"description\":\"技能未命中时的关键词\"}]");
-        seedSystemTool("query_pkl", "查询数据源", "工具二：按账套 + 表查询 pkl 并返回数据；无权限字段整列不下发。",
-                "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码；多账套时必填，传了就不需要 database\"},"
-                        + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
-                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名，支持原名、字典别名或连接名+别名（如 mi / 米 / 高mi / 高米）\"},"
-                        + "{\"name\":\"fields\",\"type\":\"string\",\"required\":false,\"description\":\"需要的字段，逗号分隔，支持原字段名或字典字段别名\"},"
-                        + "{\"name\":\"limit\",\"type\":\"number\",\"required\":false,\"description\":\"返回行数，默认取系统设置\"},"
+        // 入参 Schema 是 JSON 字符串，根目录里的反斜杠必须换成 / 才能保持合法 JSON
+        String scriptRoot = getSetting("mcp.script_root", defaultScriptDir).replace('\\', '/');
+        seedSystemTool("search_datasheets", "表检索",
+                "工具一：先定位表，再给字段与关系。skillName（技能名）+ keyword（业务名词/「连接名+别名」）都必传；"
+                        + "技能命中直接返回该技能的最优表集（最多全部）和一层关系，并把 pkl 批量落到会话目录；"
+                        + "未命中按关键词返回前 5 张表。返回：表清单、全字段（标识（中文名））、逻辑外键、关系清单。"
+                        + "技能没覆盖到的表会放在 suggestedTables，带 reason 再调一次即可补进技能（有防重守卫）。",
+                "[{\"name\":\"skillName\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"技能名称（智能体当前选择的技能），用于直接定位该技能已优化的表集\"},"
+                        + "{\"name\":\"keyword\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"业务名词，建议写成「连接名+别名」（如 高米采购明细、星空采购订单）；"
+                        + "连接名必须参与，避免多账套下选错表\"},"
+                        + "{\"name\":\"scriptDir\",\"type\":\"string\",\"required\":false,"
+                        + "\"description\":\"会话脚本目录，必须位于脚本根目录 " + scriptRoot
+                        + " 之下（如 " + scriptRoot + "/session-1）；技能命中时 pkl 会批量落在这里\"},"
                         + "{\"name\":\"reason\",\"type\":\"string\",\"required\":false,"
-                        + "\"description\":\"查询技能表之外的表时必填，说明原因，用于修正技能所需的表\"}]");
-        seedSystemTool("save_pkl", "落盘数据", "把数据写入数据源 pkl（库名.表名.pkl），写入前剔除无权限字段。",
-                "[{\"name\":\"database\",\"type\":\"string\",\"required\":true,\"description\":\"数据库名\"},"
-                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"数据表名，支持原名、字典别名或连接名+别名（如 mi / 米 / 高mi / 高米）\"},"
-                        + "{\"name\":\"rows\",\"type\":\"array\",\"required\":true,\"description\":\"待写入数据行，键支持原字段名或字典字段别名\"},"
-                        + "{\"name\":\"mode\",\"type\":\"string\",\"required\":false,\"description\":\"append 或 overwrite\"},"
-                        + "{\"name\":\"primaryKey\",\"type\":\"string\",\"required\":false,\"description\":\"追加时用于去重的主键字段\"}]");
-        seedSystemTool("table_relations", "表关系网络", "工具三：给一张表返回它的关系网络（引用了谁、谁引用它），只读平台元数据（ER 图同源），不直连源库。",
-                "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码；多账套时必填\"},"
-                        + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
-                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"表名，支持原名、字典别名或连接名+别名\"},"
-                        + "{\"name\":\"depth\",\"type\":\"number\",\"required\":false,\"description\":\"向外展开的跳数，默认 1，最大 3\"}]");
+                        + "\"description\":\"仅当关键词搜到技能外的必需表时填写，说明为什么要补进技能\"}]");
+        seedSystemTool("fetch_table_data", "表取数",
+                "工具二：单表整表落盘。传表名（search_datasheets 返回的 display 或 id）和会话脚本目录，"
+                        + "平台桥接取数后生成「连接名+别名.pkl」并返回文件路径、数据形状、列名映射、预览、列信息、读取方式。"
+                        + "不做条件筛选、不分页，筛选/汇总由智能体自己的脚本用 pandas 完成。",
+                "[{\"name\":\"table\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"表标识：用 search_datasheets 返回的 display（连接名+别名）或 id；跨连接重名时会要求写全\"},"
+                        + "{\"name\":\"scriptDir\",\"type\":\"string\",\"required\":true,"
+                        + "\"description\":\"会话脚本目录（绝对路径），必须位于脚本根目录 " + scriptRoot
+                        + " 之下；pkl 以「连接名+别名.pkl」落在该目录\"}]");
         seedSystemTool("app_page_builder", "AI 应用发布",
                 "工具四：AI 应用发布。context 返回标准数据 HTML 骨架与资源/字段/样例；"
                         + "build 把 AI 产出的单文件 HTML 改造成平台应用页（注入占位符/SDK/权限标记、剥离预览数据）；"
@@ -115,10 +135,28 @@ public class McpService {
                         + "{\"name\":\"dryRun\",\"type\":\"boolean\",\"required\":false,"
                         + "\"description\":\"只预览发布结果与门户 payload，不写应用、不写门户（需传已存在的 appId）\"},"
                         + "{\"name\":\"keepPreviewData\",\"type\":\"boolean\",\"required\":false,\"description\":\"是否保留内嵌样例数据，默认 false（发布版会剥离）\"}]");
+        // 旧四合一工具已合并：search_datasheets（技能+关键词+关系）、fetch_table_data（取数落盘）
+        archiveSystemTool("resolve_skill");
+        archiveSystemTool("query_pkl");
+        archiveSystemTool("save_pkl");
+        archiveSystemTool("table_relations");
         try {
             Files.createDirectories(Paths.get(getSetting("mcp.script_dir", defaultScriptDir)));
         } catch (Exception e) {
             log.warn("初始化 MCP 脚本目录失败: {}", e.getMessage());
+        }
+    }
+
+    /** 旧系统工具下线：保留记录（调用日志可追溯），但不再出现在 tools/list。 */
+    private void archiveSystemTool(String toolName) {
+        McpToolEntity existing = toolRepository.findByToolName(toolName).orElse(null);
+        if (existing == null || !Boolean.TRUE.equals(existing.getSystemTool())) {
+            return;
+        }
+        if (!"archived".equalsIgnoreCase(existing.getStatus())) {
+            existing.setStatus("archived");
+            existing.setUpdatedAt(TimeUtil.now());
+            toolRepository.save(existing);
         }
     }
 
@@ -350,21 +388,23 @@ public class McpService {
         return key != null && SECRET_SETTINGS.contains(key);
     }
 
-    /** 回传前端前脱敏：密文类参数值一律置空，前端只显示「已设置 / 留空不修改」。 */
+    /** 回传前端前脱敏：密文类参数回传固定掩码（不返回明文），未设置时为空。 */
+    public static final String SECRET_MASK = "********";
+
     private SystemSettingEntity maskedSetting(SystemSettingEntity item) {
         if (item == null || !isSecretSetting(item.getKey())) {
             return item;
         }
         SystemSettingEntity copy = new SystemSettingEntity();
         copy.setKey(item.getKey());
-        copy.setValue("");
+        copy.setValue(item.getValue() == null || item.getValue().isBlank() ? "" : SECRET_MASK);
         copy.setDescription(item.getDescription());
         copy.setUpdatedAt(item.getUpdatedAt());
         return copy;
     }
 
     public SystemSettingEntity saveSetting(String key, String value) {
-        if (isSecretSetting(key) && (value == null || value.isBlank())) {
+        if (isSecretSetting(key) && (SECRET_MASK.equals(value) || value == null || value.isBlank())) {
             // 密码留空 = 不修改，避免前端用掩码覆盖真实口令
             return maskedSetting(settingRepository.findById(key).orElseGet(() -> {
                 SystemSettingEntity created = new SystemSettingEntity();

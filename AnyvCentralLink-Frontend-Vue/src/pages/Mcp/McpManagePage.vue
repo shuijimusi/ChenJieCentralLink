@@ -8,18 +8,25 @@
       </div>
       <div class="lp-editorActions">
         <a-button @click="closeEditor">返回</a-button>
-        <a-button :loading="saving" @click="saveEditing()">保存</a-button>
-        <template v-if="!isNew">
-          <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">下线</a-button>
-          <a-button v-else type="primary" @click="publish(editing)">发布</a-button>
+        <template v-if="!editing.systemTool">
+          <a-button :loading="saving" @click="saveEditing()">保存</a-button>
+          <template v-if="!isNew">
+            <a-button v-if="editing.status === 'published'" @click="unpublish(editing)">下线</a-button>
+            <a-button v-else type="primary" @click="publish(editing)">发布</a-button>
+          </template>
         </template>
+        <span v-else class="lp-editorTag">只读</span>
       </div>
     </header>
 
     <div class="lp-editorBody">
       <aside class="lp-editorLeft lp-sqlForm">
         <label class="lp-formLabel">工具名称</label>
-        <a-input :value="editing.name" @update:value="(value) => setField('name', String(value))" />
+        <a-input
+          :value="editing.name"
+          :disabled="Boolean(editing.systemTool)"
+          @update:value="(value) => setField('name', String(value))"
+        />
 
         <label class="lp-formLabel">工具标识</label>
         <a-input
@@ -32,6 +39,7 @@
         <a-textarea
           :rows="3"
           :value="editing.description"
+          :disabled="Boolean(editing.systemTool)"
           @update:value="(value) => setField('description', String(value))"
         />
 
@@ -39,6 +47,7 @@
         <a-textarea
           :rows="6"
           :value="editing.inputSchema"
+          :disabled="Boolean(editing.systemTool)"
           spellcheck="false"
           style="font-family: Consolas, monospace; font-size: 13px"
           @update:value="(value) => setField('inputSchema', String(value))"
@@ -48,24 +57,18 @@
         <a-textarea
           :rows="2"
           :value="editing.outputDesc"
+          :disabled="Boolean(editing.systemTool)"
           @update:value="(value) => setField('outputDesc', String(value))"
         />
 
         <label class="lp-formLabel">测试入参（JSON）</label>
         <a-textarea v-model:value="testParams" :rows="3" spellcheck="false" style="font-family: Consolas, monospace; font-size: 12px" />
 
-        <label class="lp-formLabel">预览行数</label>
-        <a-input-number
-          style="width: 100%"
-          :min="1"
-          :value="editing.previewRows"
-          @change="(value: any) => setField('previewRows', value || 20)"
-        />
-
         <label class="lp-formLabel">单元格字符上限</label>
         <a-input-number
           style="width: 100%"
           :min="10"
+          :disabled="Boolean(editing.systemTool)"
           :value="editing.cellMaxChars"
           @change="(value: any) => setField('cellMaxChars', value || 100)"
         />
@@ -74,6 +77,7 @@
         <a-input-number
           style="width: 100%"
           :min="1"
+          :disabled="Boolean(editing.systemTool)"
           :value="editing.timeoutSeconds"
           @change="(value: any) => setField('timeoutSeconds', value || 60)"
         />
@@ -82,18 +86,10 @@
         <a-input-number
           style="width: 100%"
           :min="1"
+          :disabled="Boolean(editing.systemTool)"
           :value="editing.sessionTtlMinutes"
           @change="(value: any) => setField('sessionTtlMinutes', value || 60)"
         />
-
-        <label class="lp-formLabel">调用自进化</label>
-        <div class="lp-mcpSwitchRow">
-          <a-switch
-            :checked="Boolean(editing.selfEvolution)"
-            @change="(checked: any) => setField('selfEvolution', Boolean(checked))"
-          />
-          <span>沉淀高频查询</span>
-        </div>
 
         <label class="lp-formLabel">调用地址</label>
         <div class="lp-mcpEndpoint">{{ endpointOf(editing.toolName || '{toolName}') }}</div>
@@ -943,13 +939,13 @@ const STATUS_META: Record<string, { text: string; color: string }> = {
 };
 
 const SETTING_LABELS: Record<string, string> = {
-  'mcp.preview_rows': '默认返回预览行数',
+  'mcp.preview_rows': '默认预览行数（fetch_table_data 返回预览）',
   'mcp.cell_max_chars': '单元格最大字符数',
   'mcp.script_dir': '脚本目录',
+  'mcp.script_root': '自定义脚本根目录（scriptDir 必须在其下）',
   'mcp.cleanup_minutes': '定时清理间隔（分钟）',
   'mcp.session_ttl_minutes': '会话有效时长（分钟）',
   'mcp.timeout_seconds': '工具执行超时（秒）',
-  'mcp.self_evolution_enabled': '自进化开关',
   'mcp.portal.base_url': '企业门户地址（IP:端口）',
   'mcp.portal.username': '企业门户登录账号',
   'mcp.portal.password': '企业门户登录密码',
@@ -958,8 +954,9 @@ const SETTING_LABELS: Record<string, string> = {
   'mcp.portal.timeout_seconds': '门户接口超时（秒）',
 };
 
-/** 只写不读的参数：后端不回传明文，前端用密码框，留空表示不修改。 */
+/** 只写不读的参数：后端只回传固定掩码，前端用密码框，留空表示不修改。 */
 const SECRET_SETTING_KEYS = new Set(['mcp.portal.password']);
+const SECRET_MASK = '********';
 
 const DEFAULT_SCRIPT = `# -*- coding: utf-8 -*-
 """MCP 工具脚本示例：入参通过 argv[1] 传入 JSON。"""
@@ -1014,7 +1011,7 @@ const emptyTool = (): McpTool => ({
   systemTool: false,
   permanent: false,
   version: 'v1.0.0',
-  previewRows: 20,
+  previewRows: 3,
   cellMaxChars: 100,
   timeoutSeconds: 60,
   sessionTtlMinutes: 60,
@@ -1852,6 +1849,10 @@ const setField = (key: keyof McpTool, value: any) => {
 
 const saveEditing = async (): Promise<McpTool | null> => {
   if (!editing.value) return null;
+  if (editing.value.systemTool) {
+    message.warning('系统工具为平台内置，只读不可保存');
+    return null;
+  }
   if (!editing.value.name.trim() || !editing.value.toolName.trim()) {
     message.warning('请填写工具名称和工具标识');
     return null;
@@ -2132,14 +2133,22 @@ const settingColumns = [
     width: 360,
     customRender: ({ text, record }: any) => {
       const secret = SECRET_SETTING_KEYS.has(record.key);
+      const configured = secret && text === SECRET_MASK;
       const props = {
-        value: settingDraft.value[record.key] ?? (secret ? '' : text),
-        placeholder: secret ? '已设置，留空表示不修改' : '',
+        value: settingDraft.value[record.key] ?? text,
+        placeholder: secret ? (configured ? '留空表示不修改' : '请输入密码') : '',
+        onFocus: () => {
+          if (secret && settingDraft.value[record.key] === undefined) {
+            settingDraft.value = { ...settingDraft.value, [record.key]: '' };
+          }
+        },
         'onUpdate:value': (value: string) => {
           settingDraft.value = { ...settingDraft.value, [record.key]: String(value) };
         },
       };
-      return secret ? h(Input.Password, { ...props, visibilityToggle: true }) : h(Input, props);
+      return secret
+        ? h(Input.Password, { ...props, visibilityToggle: false, allowClear: true })
+        : h(Input, props);
     },
   },
   {
@@ -2154,12 +2163,19 @@ const settingColumns = [
           onClick: async () => {
             const secret = SECRET_SETTING_KEYS.has(record.key);
             const draft = settingDraft.value[record.key] ?? '';
-            if (secret && !String(draft).trim()) {
+            const untouched = secret
+              && (!String(draft).trim() || String(draft) === SECRET_MASK || String(draft) === record.value);
+            if (untouched) {
               message.info('留空表示不修改，密码未变更');
               return;
             }
             try {
               await mcpApi.saveSetting(record.key, secret ? draft : (settingDraft.value[record.key] ?? record.value));
+              if (secret) {
+                const nextDraft = { ...settingDraft.value };
+                delete nextDraft[record.key];
+                settingDraft.value = nextDraft;
+              }
               message.success('已保存');
               await loadSettings();
             } catch (error) {

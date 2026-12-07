@@ -57,6 +57,8 @@ public class DataSourceController {
     private final LightMqService lightMq;
     private final PklService pklService;
     private final com.anyvcentrallink.server.service.SchemaMetadataService schemaMetadataService;
+    private final com.anyvcentrallink.server.service.KingdeeCatalogService kingdeeCatalogService;
+    private final com.anyvcentrallink.server.service.KingdeeSyncService kingdeeSyncService;
 
     @GetMapping
     public PageResult<DataSourceTableEntity> list(@RequestParam(defaultValue = "1") int page,
@@ -112,7 +114,7 @@ public class DataSourceController {
             if ("internal".equalsIgnoreCase(connection.getCategory())) {
                 continue;
             }
-            String database = connection.getDatabase();
+            String database = effectiveDatabase(connection);
             if (database == null || database.isBlank()) {
                 continue;
             }
@@ -141,6 +143,23 @@ public class DataSourceController {
 
     @GetMapping("/source-tables")
     public List<Map<String, String>> sourceTables(@RequestParam String connectionId) {
+        DataConnectionEntity conn = jdbc.findConnection(connectionId);
+        if (jdbc.isKingdee(conn)) {
+            List<Map<String, Object>> forms = kingdeeCatalogService.forms(connectionId, null);
+            // 首次打开还没同步过表单目录：先拉一次业务表单清单（只落元数据，不取数）
+            if (forms.isEmpty()) {
+                kingdeeCatalogService.syncForms(conn, 20000);
+                forms = kingdeeCatalogService.forms(connectionId, null);
+            }
+            List<Map<String, String>> tables = new ArrayList<>();
+            for (Map<String, Object> form : forms) {
+                Map<String, String> item = new LinkedHashMap<>();
+                item.put("schema", com.anyvcentrallink.server.service.SystemCatalogService.KINGDEE_SCHEMA);
+                item.put("table", String.valueOf(form.get("formId")));
+                tables.add(item);
+            }
+            return tables;
+        }
         return jdbc.listSourceTables(connectionId);
     }
 
@@ -149,6 +168,17 @@ public class DataSourceController {
                                                    @RequestParam String table,
                                                    @RequestParam(required = false) String schema) {
         DataConnectionEntity conn = jdbc.findConnection(connectionId);
+        if (jdbc.isKingdee(conn)) {
+            List<Map<String, String>> columns = new ArrayList<>();
+            for (Map<String, Object> field : kingdeeCatalogService.ensureMeta(conn, table, false)) {
+                Map<String, String> item = new LinkedHashMap<>();
+                item.put("column", String.valueOf(field.get("key")));
+                item.put("name", String.valueOf(field.getOrDefault("name", "")));
+                item.put("type", String.valueOf(field.getOrDefault("type", "")));
+                columns.add(item);
+            }
+            return columns;
+        }
         return jdbc.describe(connectionId, conn.getDatabase(), schema, table);
     }
 
@@ -190,18 +220,21 @@ public class DataSourceController {
             }
             conn = connectionRepository.findAll().stream()
                     .filter(item -> !"internal".equalsIgnoreCase(item.getCategory()))
-                    .filter(item -> value.equalsIgnoreCase(item.getDatabase()))
+                    .filter(item -> value.equalsIgnoreCase(effectiveDatabase(item)))
                     .findFirst()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "数据库「" + value + "」没有对应的数据库连接，请先在「数据库连接」中配置"));
         }
-        String database = conn.getDatabase();
+        boolean kingdee = jdbc.isKingdee(conn);
+        String database = effectiveDatabase(conn);
         if (database == null || database.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "数据库连接未配置数据库名");
         }
-        String schema = body.getSchemaName() == null || body.getSchemaName().isBlank() ? "dbo" : body.getSchemaName().trim();
+        String schema = kingdee
+                ? com.anyvcentrallink.server.service.SystemCatalogService.KINGDEE_SCHEMA
+                : (body.getSchemaName() == null || body.getSchemaName().isBlank() ? "dbo" : body.getSchemaName().trim());
         String table = body.getTableName().trim();
-        if (!jdbc.isBusinessTable(conn, schema, table)) {
+        if (!kingdee && !jdbc.isBusinessTable(conn, schema, table)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "只允许接入业务表（系统/安全/平台元数据表不参与同步）: " + table);
         }
@@ -223,12 +256,14 @@ public class DataSourceController {
         body.setPklPath(pklService.relative(
                 pklService.resolveForFolder(database, table, body.getFolder())));
         try {
-            body.setFieldCount(jdbc.describe(conn.getId(), database, schema, table).size());
+            body.setFieldCount(kingdee
+                    ? kingdeeCatalogService.ensureMeta(conn, table, false).size()
+                    : jdbc.describe(conn.getId(), database, schema, table).size());
         } catch (Exception e) {
             body.setFieldCount(0);
         }
         body.setRowCount(0);
-        body.setSyncMode(SyncMode.resolve(conn));
+        body.setSyncMode(kingdee ? SyncMode.WATERMARK : SyncMode.resolve(conn));
         body.setSyncStatus("pending");
         body.setCdcEnabled(false);
         body.setSyncState(null);
@@ -236,7 +271,11 @@ public class DataSourceController {
         body.setCreatedAt(TimeUtil.now());
         body.setUpdatedAt(TimeUtil.now());
         DataSourceTableEntity saved = repo.save(body);
-        lightMq.publish(saved.getId(), "FULL");
+        if (kingdee) {
+            kingdeeSyncService.trigger(saved.getId(), true);
+        } else {
+            lightMq.publish(saved.getId(), "FULL");
+        }
         return saved;
     }
 
@@ -296,15 +335,41 @@ public class DataSourceController {
         existing.setLastError(null);
         existing.setUpdatedAt(TimeUtil.now());
         repo.save(existing);
-        lightMq.publish(id, "FULL");
+        if (kingdeeTable(existing)) {
+            kingdeeSyncService.trigger(id, true);
+        } else {
+            lightMq.publish(id, "FULL");
+        }
         return existing;
     }
 
     @PostMapping("/{id}/incremental")
     public DataSourceTableEntity incremental(@PathVariable String id) {
         DataSourceTableEntity existing = find(id);
-        lightMq.publish(id, "SUB");
+        if (kingdeeTable(existing)) {
+            kingdeeSyncService.trigger(id, false);
+        } else {
+            lightMq.publish(id, "SUB");
+        }
         return existing;
+    }
+
+    /** 连接对应的库名：金蝶用「账套库名」，其余用连接配置的 database。 */
+    private String effectiveDatabase(DataConnectionEntity conn) {
+        if (jdbc.isKingdee(conn)) {
+            return kingdeeCatalogService.database(conn);
+        }
+        return conn.getDatabase();
+    }
+
+    private boolean kingdeeTable(DataSourceTableEntity table) {
+        if (com.anyvcentrallink.server.service.SystemCatalogService.KINGDEE_SCHEMA
+                .equalsIgnoreCase(table.getSchemaName())) {
+            return true;
+        }
+        DataConnectionEntity conn = table.getConnectionId() == null ? null
+                : connectionRepository.findById(table.getConnectionId()).orElse(null);
+        return jdbc.isKingdee(conn);
     }
 
     /** 按 CDC 启用增量订阅。 */

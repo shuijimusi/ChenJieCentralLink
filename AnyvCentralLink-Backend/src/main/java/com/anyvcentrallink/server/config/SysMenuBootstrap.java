@@ -119,6 +119,12 @@ public class SysMenuBootstrap implements ApplicationRunner {
         if (tools != null) {
             ensureLeaf(tools.getMenuId(), "代码生成", "/settings/codegen", "CodeOutlined", 6);
         }
+        // 第三方数据连接（金蝶云星空）：与数据库连接并列，同一个「连接与授权」分组下
+        SysMenuEntity connect = findGroup("连接与授权", settings.getMenuId());
+        if (connect != null) {
+            ensurePlacedLeaf(connect.getMenuId(), "第三方数据连接",
+                    "/settings/thirdparty-connections", "ApiOutlined", 2);
+        }
         backfillPerms();
     }
 

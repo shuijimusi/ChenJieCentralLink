@@ -53,6 +53,8 @@ public class SkillResolveService {
     private final TableAliasService tableAliasService;
 
     private final Map<String, SessionSkill> sessions = new ConcurrentHashMap<>();
+    /** 本会话已补进技能的表（防同会话反复写入自我强化）。 */
+    private final Map<String, Set<String>> corrections = new ConcurrentHashMap<>();
 
     /** 工具一：技能名 + 账套优先命中，未命中走关键词搜索（限定在当前账套库内）。 */
     public Map<String, Object> resolve(String accountSet, String database, String skillName, String keyword,
@@ -168,6 +170,96 @@ public class SkillResolveService {
             return filtered;
         }
         return mappings(skillName, accountSet);
+    }
+
+    /** 工具一技能快路径：只按技能名取表（跨账套也返回，每张表自带账套/库）。 */
+    public List<McpSkillTableEntity> tables(String skillName) {
+        if (skillName == null || skillName.isBlank()) {
+            return List.of();
+        }
+        return skillTableRepository.findBySkillNameIgnoreCaseOrderByUpdatedAtDesc(skillName.trim());
+    }
+
+    /** 会话表集：技能命中后记住本次用到的表，供后续越界判断。 */
+    public void rememberSession(String sessionId, String skillName, List<String> keys) {
+        if (sessionId == null || sessionId.isBlank() || keys == null) {
+            return;
+        }
+        remember(sessionId, skillName == null ? "" : skillName, "",
+                new LinkedHashSet<>(keys));
+    }
+
+    public String sessionSkill(String sessionId) {
+        SessionSkill session = liveSession(sessionId);
+        return session == null ? "" : session.skillName;
+    }
+
+    public boolean inSession(String sessionId, String database, String table) {
+        SessionSkill session = liveSession(sessionId);
+        return session != null && session.tables.contains(key(database, table));
+    }
+
+    /**
+     * 技能自优化（有守卫，避免死循环）：
+     * 1) 必须带 reason；2) 表已在技能里直接返回；3) 同一会话同一技能同一张表只补一次；
+     * 4) 每会话最多补 5 次；5) 只补表映射，不回写列/条件，避免「本次刚写进去、下次又读回来」自我强化。
+     */
+    public Map<String, Object> optimize(String skillName, String accountSet, String database, String table,
+                                        String reason, String userName, String sessionId) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        String skill = skillName == null ? "" : skillName.trim();
+        String why = reason == null ? "" : reason.trim();
+        boolean added = false;
+        String hint = "";
+        if (skill.isEmpty() || why.isEmpty() || database == null || database.isBlank()
+                || table == null || table.isBlank()) {
+            hint = "缺少技能名/原因/库表，未写入技能优化";
+        } else if (mappings(skill, accountSet).stream()
+                .anyMatch(item -> table.equalsIgnoreCase(item.getTableName())
+                        && database.equalsIgnoreCase(item.getDatabaseName()))) {
+            hint = "该表已在技能「" + skill + "」中，无需重复补充";
+        } else {
+            Set<String> done = corrections.computeIfAbsent(sessionId == null ? "" : sessionId,
+                    key -> new LinkedHashSet<>());
+            String dedupe = skill.toLowerCase(Locale.ROOT) + "|" + database.toLowerCase(Locale.ROOT)
+                    + "|" + table.toLowerCase(Locale.ROOT);
+            if (!done.add(dedupe)) {
+                hint = "本会话已补过该表，跳过重复写入";
+            } else if (done.size() > 5) {
+                hint = "本会话技能优化已达上限（5 次），请在新会话继续";
+            } else {
+                McpSkillCorrectionEntity correction = new McpSkillCorrectionEntity();
+                correction.setId("cor" + hash(skill, database, table, sessionId, String.valueOf(System.nanoTime())));
+                correction.setSkillName(skill);
+                correction.setAccountSet(accountSet == null ? "" : accountSet);
+                correction.setDatabaseName(database);
+                correction.setTableName(table);
+                correction.setReason(why);
+                correction.setUserName(userName);
+                correction.setSessionId(sessionId);
+                correction.setCreatedAt(TimeUtil.now());
+                correctionRepository.save(correction);
+                upsertSkillTable(skill, accountSet, database, table, "correction", why, userName);
+                added = true;
+                hint = "已把 " + table + " 补进技能「" + skill + "」，后续该技能直接命中";
+            }
+        }
+        result.put("skillName", skill);
+        result.put("added", added);
+        result.put("hint", hint);
+        return result;
+    }
+
+    private SessionSkill liveSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        SessionSkill session = sessions.get(sessionId);
+        if (session != null && System.currentTimeMillis() > session.expiresAt) {
+            sessions.remove(sessionId);
+            return null;
+        }
+        return session;
     }
 
     private List<McpSkillTableEntity> mappings(String skillName, String accountSet) {

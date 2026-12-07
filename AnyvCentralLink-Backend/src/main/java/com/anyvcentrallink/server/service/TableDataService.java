@@ -238,6 +238,38 @@ public class TableDataService {
         }
     }
 
+    /** 整表读取（MCP 落盘用）：Excel 读上传文件，SQL 数据表重新执行语句；maxRows<=0 表示不限。 */
+    public Map<String, Object> readAll(DataTableEntity table, int maxRows) {
+        int limit = maxRows <= 0 ? Integer.MAX_VALUE : maxRows;
+        if (table.getStoragePath() != null && !table.getStoragePath().isBlank()) {
+            return readStored(table.getStoragePath(), limit);
+        }
+        if (table.getSqlText() != null && !table.getSqlText().isBlank() && table.getConnectionId() != null) {
+            return queryRows(table.getConnectionId(), table.getSqlText(), limit);
+        }
+        Map<String, Object> empty = emptyResult();
+        empty.put("message", "该数据表还没有可读取的数据（SQL 表未执行或 Excel 未上传）");
+        return empty;
+    }
+
+    /** 执行查询并整表返回（供 MCP 落盘，不截断到预览行数）。 */
+    public Map<String, Object> queryRows(String connectionId, String sql, int maxRows) {
+        String statement = normalizeQuery(sql);
+        DataConnectionEntity conn = jdbc.findConnection(connectionId);
+        try (Connection c = jdbc.open(conn, conn.getDatabase());
+             Statement st = c.createStatement()) {
+            if (maxRows > 0 && maxRows < Integer.MAX_VALUE) {
+                st.setMaxRows(maxRows);
+            }
+            st.setQueryTimeout(300);
+            try (ResultSet rs = st.executeQuery(statement)) {
+                return readResultSet(rs);
+            }
+        } catch (Exception e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "SQL 执行失败：" + e.getMessage());
+        }
+    }
+
     /** 删除数据表时清理已上传的 Excel 数据文件。 */
     public void deleteStorage(DataTableEntity table) {
         if (table.getStoragePath() == null || table.getStoragePath().isBlank()) {

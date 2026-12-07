@@ -98,7 +98,8 @@ public class AppRuntimeController {
             }
         }
         runtimeService.validateParams(userName, name, department, role);
-        return new String[]{userName, name, department, role};
+        return new String[]{userName, name == null ? "" : name,
+                department == null ? "" : department, role == null ? "" : role};
     }
 
     private ResponseEntity<String> renderApp(AppEntity app, String userName, String name,

@@ -1,12 +1,21 @@
 package com.anyvcentrallink.server.service;
 
 import com.anyvcentrallink.server.common.TimeUtil;
+import com.anyvcentrallink.server.entity.McpSkillTableEntity;
 import com.anyvcentrallink.server.repository.SystemSettingRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,6 +28,7 @@ import java.util.Set;
  * save_pkl：把数据落盘为 pkl，写入前会剔除当前用户无权访问的字段。
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class SystemToolService {
 
@@ -32,9 +42,20 @@ public class SystemToolService {
     private final SchemaMetadataService schemaMetadataService;
     private final AppPageBuilderService pageBuilderService;
     private final AppPortalPublishService portalPublishService;
+    private final SystemCatalogService catalogService;
+    private final TableDataService tableDataService;
+
+    @Value("${anyvcentrallink.mcp.script-dir}")
+    private String defaultScriptDir;
 
     public Map<String, Object> execute(String toolName, Map<String, Object> params,
                                        String userName, String sessionId) {
+        if ("search_datasheets".equals(toolName)) {
+            return searchDatasheets(params, userName, sessionId);
+        }
+        if ("fetch_table_data".equals(toolName)) {
+            return fetchTableData(params, userName, sessionId);
+        }
         if ("resolve_skill".equals(toolName)) {
             return resolveSkill(params, userName, sessionId);
         }
@@ -66,6 +87,502 @@ public class SystemToolService {
             return pageBuilderService.execute(appId, mode, html, resourceKey, keep);
         }
         throw new IllegalArgumentException("未知系统工具: " + toolName);
+    }
+
+    /* ============================ 新工具一：search_datasheets ============================ */
+
+    /**
+     * 技能名 + 关键词必传。技能命中直接给该技能的最优表集、一层关系，并把 pkl 批量落到会话目录；
+     * 未命中按关键词检索（连接名参与匹配），固定返回前 5 张表的全部字段与逻辑外键。
+     */
+    private Map<String, Object> searchDatasheets(Map<String, Object> params, String userName, String sessionId) {
+        String skillName = required(params, "skillName");
+        String keyword = required(params, "keyword");
+        String reason = firstText(params.get("reason"));
+        Path dir = sessionDir(firstText(params.get("scriptDir")), sessionId);
+
+        Set<String> roles = permissionService.resolveRoles(userName);
+        boolean unrestricted = roles.isEmpty();
+
+        List<SystemCatalogService.TableHit> skillHits = new ArrayList<>();
+        Set<String> skillKeys = new LinkedHashSet<>();
+        for (McpSkillTableEntity entity : skillResolveService.tables(skillName)) {
+            SystemCatalogService.TableHit hit = catalogService.findByTable(
+                    entity.getDatabaseName(), entity.getTableName());
+            if (hit == null) {
+                continue;
+            }
+            if (skillKeys.add((hit.database() + "." + hit.table()).toLowerCase(Locale.ROOT))) {
+                skillHits.add(hit);
+            }
+        }
+
+        List<SystemCatalogService.TableHit> tables = new ArrayList<>();
+        List<SystemCatalogService.TableHit> suggested = new ArrayList<>();
+        boolean matched = !skillHits.isEmpty();
+        String source = matched ? "skill" : "keyword";
+
+        if (matched) {
+            List<SystemCatalogService.TableHit> narrowed = new ArrayList<>();
+            for (SystemCatalogService.TableHit hit : skillHits) {
+                if (catalogService.matchesKeyword(hit, keyword)) {
+                    narrowed.add(hit);
+                }
+            }
+            tables = narrowed.isEmpty() ? skillHits : narrowed;
+            for (SystemCatalogService.TableHit hit : catalogService.search(keyword, 5)) {
+                String key = (hit.database() + "." + hit.table()).toLowerCase(Locale.ROOT);
+                if (!skillKeys.contains(key)) {
+                    suggested.add(hit);
+                }
+            }
+            skillResolveService.rememberSession(sessionId, skillName, new ArrayList<>(skillKeys));
+        } else {
+            tables = catalogService.search(keyword, 5);
+        }
+
+        // 技能返回不完善：关键词搜到技能外的新表 → 明确提示；带 reason 才写回技能（有守卫）
+        Map<String, Object> optimized = null;
+        if (!suggested.isEmpty() && !reason.isEmpty()) {
+            List<Map<String, Object>> records = new ArrayList<>();
+            for (SystemCatalogService.TableHit hit : suggested) {
+                records.add(skillResolveService.optimize(skillName, "", hit.database(), hit.table(),
+                        reason, userName, sessionId));
+            }
+            optimized = new LinkedHashMap<>();
+            optimized.put("reason", reason);
+            optimized.put("records", records);
+        }
+
+        List<Map<String, Object>> tablePayloads = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        List<String> syncing = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        List<String> hiddenReport = new ArrayList<>();
+        for (SystemCatalogService.TableHit hit : tables) {
+            List<SystemCatalogService.ColumnInfo> columns = visibleColumns(hit, roles, unrestricted);
+            tablePayloads.add(tablePayload(hit, columns, warnings));
+            hiddenReport.addAll(hiddenOf(hit, roles, unrestricted));
+            if (matched) {
+                Materialized materialized = materialize(hit, dir, roles, unrestricted);
+                if (materialized.ready() && materialized.path() != null) {
+                    files.add(materialized.path().toString());
+                } else {
+                    syncing.add(hit.display());
+                }
+            }
+        }
+        List<Map<String, Object>> suggestedPayloads = new ArrayList<>();
+        for (SystemCatalogService.TableHit hit : suggested) {
+            List<SystemCatalogService.ColumnInfo> columns = visibleColumns(hit, roles, unrestricted);
+            suggestedPayloads.add(tablePayload(hit, columns, warnings));
+        }
+
+        List<SystemCatalogService.TableHit> relationHits = new ArrayList<>(tables);
+        relationHits.addAll(suggested);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tool", "search_datasheets");
+        result.put("matched", matched);
+        result.put("source", source);
+        result.put("skillName", skillName);
+        result.put("keyword", keyword);
+        result.put("tables", tablePayloads);
+        result.put("suggestedTables", suggestedPayloads);
+        result.put("relations", catalogService.relations(relationHits));
+        result.put("files", files);
+        result.put("syncing", syncing);
+        result.put("warnings", warnings);
+        result.put("hiddenFields", hiddenReport);
+        if (optimized != null) {
+            result.put("skillOptimized", optimized);
+        }
+        result.put("sessionId", sessionId == null ? "" : sessionId);
+        result.put("hint", searchHint(matched, tables, suggested, reason));
+        return result;
+    }
+
+    private String searchHint(boolean matched, List<SystemCatalogService.TableHit> tables,
+                              List<SystemCatalogService.TableHit> suggested, String reason) {
+        if (tables.isEmpty() && suggested.isEmpty()) {
+            return "没有命中任何表：请更换关键词（用业务名词或「连接名+别名」），或先在数据源数据里接入该表。";
+        }
+        if (matched) {
+            if (!suggested.isEmpty() && reason.isEmpty()) {
+                return "技能已命中，但关键词还搜到技能外的表：" + displayList(suggested)
+                        + "。若确属该技能必需，请带 reason 再调用一次，系统会补进技能。";
+            }
+            return "技能已命中，pkl 已按会话目录落好，直接读文件即可；筛选/汇总请在脚本里用 pandas 处理。";
+        }
+        return "技能表为空，已按关键词返回候选表。确认后调用 fetch_table_data（table + scriptDir）。";
+    }
+
+    private String displayList(List<SystemCatalogService.TableHit> hits) {
+        List<String> names = new ArrayList<>();
+        for (SystemCatalogService.TableHit hit : hits) {
+            names.add(hit.display());
+        }
+        return String.join("、", names);
+    }
+
+    private Map<String, Object> tablePayload(SystemCatalogService.TableHit hit,
+                                             List<SystemCatalogService.ColumnInfo> columns, List<String> warnings) {
+        List<String> labelled = new ArrayList<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            labelled.add(column.labelled());
+        }
+        List<String> conflicts = catalogService.sameNameConflicts(columns);
+        warnings.addAll(conflicts);
+
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", hit.id());
+        item.put("name", hit.table());
+        item.put("display", hit.display());
+        item.put("sourceType", hit.sourceType());
+        item.put("connection", hit.connection());
+        item.put("database", hit.database());
+        item.put("tableType", hit.tableType());
+        item.put("column_count", columns.size());
+        item.put("columns", labelled);
+        item.put("lookups", catalogService.lookups(hit, columns));
+        item.put("warnings", conflicts);
+        return item;
+    }
+
+    private List<String> hiddenOf(SystemCatalogService.TableHit hit, Set<String> roles, boolean unrestricted) {
+        List<String> result = new ArrayList<>();
+        Set<String> hidden = hiddenColumnNames(hit, roles, unrestricted);
+        if (hidden.isEmpty()) {
+            return result;
+        }
+        for (SystemCatalogService.ColumnInfo column : catalogService.columns(hit)) {
+            if (hidden.contains(column.name().toLowerCase(Locale.ROOT))) {
+                result.add(hit.display() + "." + column.name());
+            }
+        }
+        return result;
+    }
+
+    private List<SystemCatalogService.ColumnInfo> visibleColumns(SystemCatalogService.TableHit hit,
+                                                                 Set<String> roles, boolean unrestricted) {
+        List<SystemCatalogService.ColumnInfo> columns = catalogService.columns(hit);
+        if (unrestricted) {
+            return columns;
+        }
+        Map<String, Set<String>> rules = permissionService.rulesFor(hit.database(), hit.table());
+        if (rules.isEmpty()) {
+            return columns;
+        }
+        List<SystemCatalogService.ColumnInfo> visible = new ArrayList<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            Set<String> allowed = rules.get(column.name().toLowerCase(Locale.ROOT));
+            if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
+                continue;
+            }
+            visible.add(column);
+        }
+        return visible;
+    }
+
+    private Set<String> hiddenColumnNames(SystemCatalogService.TableHit hit,
+                                          Set<String> roles, boolean unrestricted) {
+        Set<String> hidden = new LinkedHashSet<>();
+        if (unrestricted) {
+            return hidden;
+        }
+        Map<String, Set<String>> rules = permissionService.rulesFor(hit.database(), hit.table());
+        for (SystemCatalogService.ColumnInfo column : catalogService.columns(hit)) {
+            Set<String> allowed = rules.get(column.name().toLowerCase(Locale.ROOT));
+            if (allowed != null && !allowed.isEmpty() && java.util.Collections.disjoint(allowed, roles)) {
+                hidden.add(column.name().toLowerCase(Locale.ROOT));
+            }
+        }
+        return hidden;
+    }
+
+    /* ============================ 新工具二：fetch_table_data ============================ */
+
+    /** 单表整表落盘：scriptDir 内生成「连接名+别名.pkl」，不做条件/列筛选，返回 K3 风格说明块。 */
+    private Map<String, Object> fetchTableData(Map<String, Object> params, String userName, String sessionId) {
+        String key = required(params, "table");
+        String scriptDir = required(params, "scriptDir");
+        Path dir = sessionDir(scriptDir, sessionId);
+
+        SystemCatalogService.TableHit hit = catalogService.find(key);
+        if (hit == null) {
+            List<SystemCatalogService.TableHit> candidates = catalogService.candidates(key);
+            if (candidates.isEmpty()) {
+                throw new IllegalArgumentException("找不到表「" + key + "」，请先调用 search_datasheets 用关键词确认表名");
+            }
+            List<String> names = new ArrayList<>();
+            for (SystemCatalogService.TableHit item : candidates) {
+                names.add(item.display());
+            }
+            throw new IllegalArgumentException("表名「" + key + "」不唯一，请改用完整展示名："
+                    + String.join("、", names));
+        }
+
+        Set<String> roles = permissionService.resolveRoles(userName);
+        boolean unrestricted = roles.isEmpty();
+        Materialized materialized = materialize(hit, dir, roles, unrestricted);
+        if (!materialized.ready() || materialized.path() == null) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("tool", "fetch_table_data");
+            result.put("ok", false);
+            result.put("table", hit.table());
+            result.put("display", hit.display());
+            result.put("syncing", true);
+            result.put("hint", "该表首次全量尚未完成，平台正在桥接取数；稍后重试即可（第二次起直接命中缓存）");
+            return result;
+        }
+
+        Path target = materialized.path();
+        int previewRows = Math.max(1, intSetting("mcp.preview_rows", 3));
+        PklService.PklData data = pklService.read(target, previewRows);
+        List<SystemCatalogService.ColumnInfo> columns = visibleColumns(hit, roles, unrestricted);
+        List<String> labels = new ArrayList<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            labels.add(column.labelled());
+        }
+
+        String skill = skillResolveService.sessionSkill(sessionId);
+        boolean outsideSkill = !skill.isEmpty() && !skillResolveService.inSession(sessionId, hit.database(), hit.table());
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("tool", "fetch_table_data");
+        result.put("ok", true);
+        result.put("table", hit.table());
+        result.put("display", hit.display());
+        result.put("sourceType", hit.sourceType());
+        result.put("connection", hit.connection());
+        result.put("database", hit.database());
+        result.put("file", target.toString());
+        result.put("rows", data.total());
+        result.put("columns", columns.size());
+        result.put("bytes", size(target));
+        result.put("fetchedAt", TimeUtil.now());
+        result.put("columnMap", columnMap(columns));
+        result.put("preview", previewText(data, previewRows));
+        result.put("block", fetchBlock(hit, target, data, columns, previewRows));
+        result.put("skillName", skill);
+        result.put("outsideSkill", outsideSkill);
+        if (outsideSkill) {
+            result.put("nextAction", "该表不在技能「" + skill + "」的表集内。若确属必需，请调用 search_datasheets"
+                    + "（skillName + keyword + reason）补充技能表，系统会记录修正；否则请在脚本里说明数据来源。");
+        }
+        result.put("hint", "整表已落盘，筛选请在自己的脚本里用 pandas 处理；同一会话重复调用会直接命中平台缓存");
+        return result;
+    }
+
+    private Map<String, String> columnMap(List<SystemCatalogService.ColumnInfo> columns) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            if (!column.label().equalsIgnoreCase(column.name())) {
+                map.put(column.label(), column.name());
+            }
+        }
+        return map;
+    }
+
+    private String fetchBlock(SystemCatalogService.TableHit hit, Path file, PklService.PklData data,
+                              List<SystemCatalogService.ColumnInfo> columns, int previewRows) {
+        StringBuilder block = new StringBuilder();
+        block.append("\n--- 数据表: ").append(hit.display()).append(" ---\n");
+        block.append("文件路径: ").append(file).append('\n');
+        block.append("数据表描述: ").append(hit.sourceType());
+        if (!hit.connection().isBlank()) {
+            block.append(" / ").append(hit.connection());
+        }
+        if (!hit.database().isBlank()) {
+            block.append(" / ").append(hit.database()).append('.').append(hit.table());
+        }
+        block.append('\n');
+        block.append("数据形状: ").append(data.total()).append("行 x ").append(columns.size()).append("列\n");
+        block.append("列名映射: ").append(columnMapText(columns)).append('\n');
+        block.append("前").append(previewRows).append("行预览:\n").append(previewText(data, previewRows)).append('\n');
+        block.append("列信息: ").append(columnInfoText(columns)).append('\n');
+        block.append("读取方式: pd.read_pickle(r\"").append(file.getFileName()).append("\")");
+        List<String> conflicts = catalogService.sameNameConflicts(columns);
+        if (!conflicts.isEmpty()) {
+            block.append("\n自查提示:\n");
+            for (String conflict : conflicts) {
+                block.append("  - ").append(conflict).append('\n');
+            }
+        }
+        return block.toString().trim();
+    }
+
+    private String columnMapText(List<SystemCatalogService.ColumnInfo> columns) {
+        List<String> items = new ArrayList<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            items.add(column.label().equalsIgnoreCase(column.name())
+                    ? column.name() : column.label() + "=" + column.name());
+        }
+        return String.join(", ", items);
+    }
+
+    private String columnInfoText(List<SystemCatalogService.ColumnInfo> columns) {
+        List<String> items = new ArrayList<>();
+        for (SystemCatalogService.ColumnInfo column : columns) {
+            items.add(column.name() + ":" + (column.type().isBlank() ? "text" : column.type())
+                    + (column.pk() ? " PK" : ""));
+        }
+        return "{" + String.join(", ", items) + "}";
+    }
+
+    private String previewText(PklService.PklData data, int rows) {
+        if (data == null || data.rows() == null || data.rows().isEmpty()) {
+            return "（无数据）";
+        }
+        List<String> names = data.columnNames();
+        StringBuilder text = new StringBuilder();
+        text.append(String.join(" | ", names)).append('\n');
+        int limit = Math.min(rows, data.rows().size());
+        for (int i = 0; i < limit; i++) {
+            Map<String, Object> row = data.rows().get(i);
+            List<String> cells = new ArrayList<>();
+            for (String name : names) {
+                Object value = row.get(name);
+                String cell = value == null ? "" : String.valueOf(value);
+                if (cell.length() > 100) {
+                    cell = cell.substring(0, 100) + "...";
+                }
+                cells.add(cell);
+            }
+            text.append(String.join(" | ", cells)).append('\n');
+        }
+        return text.toString().trim();
+    }
+
+    private record Materialized(Path path, boolean ready) {
+    }
+
+    /**
+     * 落盘到会话目录：数据库/金蝶表读平台 pkl（首次慢、后续快），SQL/Excel 直接读源；
+     * 有字段权限时重写成过滤后的 pkl，无权限直接文件拷贝（不丢精度）。
+     */
+    private Materialized materialize(SystemCatalogService.TableHit hit, Path dir,
+                                     Set<String> roles, boolean unrestricted) {
+        String fileName = safeFileName(hit.display()) + ".pkl";
+        Path target = dir.resolve(fileName);
+        try {
+            if ("sql".equals(hit.sourceType()) || "excel".equals(hit.sourceType())) {
+                Map<String, Object> payload = catalogService.readAll(hit);
+                List<Map<String, Object>> rows = rowsOf(payload);
+                List<String> columns = new ArrayList<>();
+                if (payload.get("columns") instanceof List<?> list) {
+                    for (Object item : list) {
+                        Map<?, ?> column = item instanceof Map<?, ?> map ? map : Map.of();
+                        Object name = column.get("name");
+                        if (name != null && !String.valueOf(name).isBlank()) {
+                            columns.add(String.valueOf(name));
+                        }
+                    }
+                }
+                Set<String> hidden = hiddenColumnNames(hit, roles, unrestricted);
+                List<String> visible = new ArrayList<>();
+                for (String column : columns) {
+                    if (!hidden.contains(column.toLowerCase(Locale.ROOT))) {
+                        visible.add(column);
+                    }
+                }
+                List<Map<String, Object>> stripRows = strip(rows, hidden);
+                pklService.write(target, visible, stripRows);
+                return new Materialized(target, Files.exists(target));
+            }
+
+            ensureService.ensure(hit.database(), hit.table());
+            Path source = pklService.resolve(hit.database(), hit.table());
+            if (!Files.exists(source)) {
+                return new Materialized(target, false);
+            }
+            Set<String> hidden = hiddenColumnNames(hit, roles, unrestricted);
+            if (hidden.isEmpty()) {
+                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                return new Materialized(target, true);
+            }
+            PklService.PklData data = pklService.read(source, 0);
+            List<String> visible = new ArrayList<>();
+            for (String column : data.columnNames()) {
+                if (!hidden.contains(column.toLowerCase(Locale.ROOT))) {
+                    visible.add(column);
+                }
+            }
+            pklService.write(target, visible, strip(data.rows(), hidden));
+            return new Materialized(target, Files.exists(target));
+        } catch (Exception e) {
+            log.warn("落盘失败 {}: {}", hit.display(), e.getMessage());
+            return new Materialized(target, false);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> rowsOf(Map<String, Object> payload) {
+        Object rows = payload == null ? null : payload.get("rows");
+        return rows instanceof List<?> list ? (List<Map<String, Object>>) list : new ArrayList<>();
+    }
+
+    private List<Map<String, Object>> strip(List<Map<String, Object>> rows, Set<String> hidden) {
+        if (hidden.isEmpty()) {
+            return rows;
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : row.entrySet()) {
+                if (!hidden.contains(entry.getKey().toLowerCase(Locale.ROOT))) {
+                    item.put(entry.getKey(), entry.getValue());
+                }
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    private long size(Path path) {
+        try {
+            return Files.size(path);
+        } catch (IOException e) {
+            return 0L;
+        }
+    }
+
+    private String safeFileName(String value) {
+        String name = value == null ? "" : value.trim().replaceAll("[\\\\/:*?\"<>|]", "_");
+        return name.isEmpty() ? "table" : name;
+    }
+
+    /**
+     * 会话目录：scriptDir 必须位于配置的脚本根目录内；不传则用 根/sessionId。
+     * 根目录在 MCP 参数配置里维护（mcp.script_root），用于包含校验。
+     */
+    private Path sessionDir(String scriptDir, String sessionId) {
+        String rootValue = firstText(setting("mcp.script_root"), setting("mcp.script_dir"), defaultScriptDir);
+        Path root = rootValue.isEmpty() ? null : Paths.get(rootValue).toAbsolutePath().normalize();
+        Path dir;
+        String raw = firstText(scriptDir);
+        if (!raw.isEmpty()) {
+            dir = Paths.get(raw).toAbsolutePath().normalize();
+        } else if (root != null) {
+            String name = firstText(sessionId, "session-" + System.currentTimeMillis());
+            dir = root.resolve(name).normalize();
+        } else {
+            throw new IllegalArgumentException("未配置脚本根目录：请在「MCP参数配置」设置脚本根目录后再调用");
+        }
+        if (root != null && !dir.startsWith(root)) {
+            throw new IllegalArgumentException("scriptDir 必须位于脚本根目录 " + root
+                    + " 下，请传 " + root + "<会话目录>");
+        }
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException e) {
+            throw new IllegalArgumentException("会话目录不可写：" + dir + "（" + e.getMessage() + "）");
+        }
+        return dir;
+    }
+
+    private String setting(String key) {
+        return settingRepository.findById(key).map(item -> item.getValue() == null ? "" : item.getValue()).orElse("");
     }
 
     private Map<String, Object> resolveSkill(Map<String, Object> params, String userName, String sessionId) {

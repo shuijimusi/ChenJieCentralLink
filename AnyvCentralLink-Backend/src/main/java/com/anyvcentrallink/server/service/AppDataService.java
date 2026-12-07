@@ -321,10 +321,11 @@ public class AppDataService {
         }
         UserEntity user = requireUser();
         JsonNode roles = node.path("roles");
-        if (!authService.isAdmin(user)) {
+        if (!authService.isUnrestricted(user)) {
             Set<String> allowed = new LinkedHashSet<>();
             roles.forEach(item -> allowed.add(item.asText("").toLowerCase(Locale.ROOT)));
-            if (java.util.Collections.disjoint(allowed, authService.roles(user))) {
+            if (!allowed.contains("*")
+                    && java.util.Collections.disjoint(allowed, authService.roles(user))) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "当前角色无权调用：" + queryKey);
             }
         }

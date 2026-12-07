@@ -833,6 +833,52 @@ export const connectionApi = {
   databases: (body: Partial<ConnectionItem>) => post<string[]>('/api/connections/databases', body),
 };
 
+/* ------------------------------ 第三方数据连接（金蝶云星空） ------------------------------ */
+
+export interface KingdeeConfig {
+  product: string;
+  serverUrl: string;
+  acctId: string;
+  username: string;
+  appId: string;
+  appSecretMask: string;
+  lcid: number;
+  orgNum: number;
+  accountSetName?: string | null;
+  database?: string | null;
+}
+
+export interface KingdeeVersion {
+  code: string;
+  label: string;
+  supported: boolean;
+  note: string;
+}
+
+export interface KingdeeForm {
+  formId: string;
+  name: string;
+  columnCount?: number;
+}
+
+export interface KingdeeTestResult {
+  ok: boolean;
+  message: string;
+}
+
+export const kingdeeApi = {
+  versions: () => get<KingdeeVersion[]>('/api/kingdee/versions'),
+  config: (id: string) => get<KingdeeConfig>(`/api/kingdee/connections/${id}/config`),
+  saveConfig: (id: string, body: Partial<KingdeeConfig> & { appSecret?: string }) =>
+    put<KingdeeConfig>(`/api/kingdee/connections/${id}/config`, body),
+  test: (id: string) => post<KingdeeTestResult>(`/api/kingdee/connections/${id}/test`),
+  /** 拉取业务表单目录（FormId），只落元数据，不产生物理表 */
+  syncForms: (id: string, maxRows?: number) =>
+    post<Record<string, unknown>>(`/api/kingdee/connections/${id}/forms/sync${qs({ maxRows })}`),
+  forms: (id: string, keyword?: string) =>
+    get<KingdeeForm[]>(`/api/kingdee/connections/${id}/forms${qs({ keyword })}`),
+};
+
 export const roleApi = {
   list: () => get<RoleItem[]>('/api/roles'),
   create: (body: Partial<RoleItem>) => post<RoleItem>('/api/roles', body),

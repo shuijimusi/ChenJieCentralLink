@@ -100,10 +100,14 @@ public class McpRuntimeController {
                 info.put("protocolVersion", PROTOCOL_VERSION);
                 info.put("capabilities", Map.of("tools", Map.of("listChanged", false)));
                 info.put("serverInfo", Map.of("name", "AnyvCentralLink", "version", "1.0.0"));
-                info.put("instructions", "数据中台 MCP 服务：多账套时先用 /api/account-sets 查账套编码，"
-                        + "或在连接地址上带 AccountSet=；工具一 resolve_skill（accountSet / skillName / keyword）"
-                        + "命中技能所需表，命中后直接调用 query_pkl（工具二，accountSet + table）取数；"
-                        + "需要探查技能表之外的表时必须带 reason 说明原因。返回数据已按字段权限裁剪。");
+                info.put("instructions", "数据中台 MCP 服务（两个取数工具）："
+                        + "① search_datasheets（skillName + keyword 必传）先定位表：技能命中直接返回该技能的最优表集、"
+                        + "全字段与一层关系，并把 pkl 批量落到会话目录；未命中按关键词返回前 5 张表。"
+                        + "关键词请写成「连接名+别名」（如 高米采购明细），连接名必须参与，避免多账套选错表。"
+                        + "② fetch_table_data（table + scriptDir）单表整表落盘，返回「连接名+别名.pkl」路径与读取方式，"
+                        + "不做条件筛选，筛选/汇总在智能体自己的脚本里用 pandas 完成。"
+                        + "scriptDir 必须位于 MCP 参数配置的脚本根目录下；技能外的表带 reason 再调 search_datasheets 可补进技能。"
+                        + "返回数据已按字段权限裁剪。");
                 return result(id, info);
             case "ping":
                 return result(id, Map.of());
