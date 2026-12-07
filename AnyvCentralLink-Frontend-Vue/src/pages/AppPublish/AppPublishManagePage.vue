@@ -1607,28 +1607,29 @@ const publish = async (record: AppItem) => {
   }
 };
 
-/** spec158：发布成功弹窗——绿勾 + 最新 ApiKey 提示 + 访问链接与详情页「内容预览」行往下的内容 */
+/** spec158/173：发布成功弹窗——绿勾 + 最新 ApiKey 提示 + 外部链接（整段显示）+ 接收参数表 */
 const showApiKey = (app: AppItem) => {
   if (!app.apiKey) return;
   let modalRef: { destroy: () => void } | null = null;
   const prefix = publishPrefixOf(app);
-  const url = publishUrlOf(app);
+  // spec173：按外部链接实际文字宽度撑开弹窗，保证不出现省略号
+  const textWidth = (() => {
+    try {
+      const ctx = document.createElement('canvas').getContext('2d');
+      if (!ctx) return 0;
+      ctx.font = '14px "PingFang SC", "Microsoft YaHei", system-ui, sans-serif';
+      return Math.ceil(ctx.measureText(prefix || '未发布').width);
+    } catch {
+      return 0;
+    }
+  })();
+  const modalWidth = Math.min(Math.max(640, textWidth + 360), 1040);
   modalRef = Modal.success({
     title: '应用已发布请用最新ApiKey访问',
-    width: 640,
+    width: modalWidth,
     content: () =>
       h('div', { class: 'lp-publishSuccess' }, [
         h('div', { class: 'lp-detailGrid lp-publishSuccessGrid' }, [
-          h('div', { class: 'lp-detailCell is-full' }, [
-            h('span', { class: 'lp-detailLabel' }, '对外地址'),
-            h('div', { class: 'lp-detailValue lp-publishSuccessValue' }, [
-              h('span', { class: 'lp-publishSuccessUrl', title: url }, url || '未发布'),
-              h(CopyOutlined, {
-                class: 'lp-copyIcon',
-                onClick: () => copyParamText(url),
-              }),
-            ]),
-          ]),
           h('div', { class: 'lp-detailCell is-full' }, [
             h('span', { class: 'lp-detailLabel' }, '外部链接'),
             h('div', { class: 'lp-detailValue lp-publishPanelValue' }, [
@@ -2291,22 +2292,6 @@ const moveFolderOptions = computed(() => {
   flex: 1;
   min-width: 0;
   padding: 9px 12px;
-  font-size: 13px;
-  color: rgba(26, 26, 26, 0.88);
-}
-
-.lp-publishSuccess .lp-publishSuccessValue {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.lp-publishSuccess .lp-publishSuccessUrl {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   font-size: 13px;
   color: rgba(26, 26, 26, 0.88);
 }
