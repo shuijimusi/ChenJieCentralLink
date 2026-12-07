@@ -1,27 +1,28 @@
 <template>
   <PageShell title="第三方数据连接">
-    <div class="tp-resource">
-      <div class="tp-resourceLeft">
+    <div class="lp-resource">
+      <LeftCollapseToggle />
+      <div class="lp-resourceLeft">
         <a-button type="primary" block style="height: 32px; margin-bottom: 12px" @click="openCreate">
           <template #icon><PlusOutlined /></template>
           新增第三方连接
         </a-button>
-        <div class="tp-searchBox">
-          <SearchOutlined class="tp-searchIcon" />
+        <div class="lp-searchBox">
+          <SearchOutlined class="lp-searchIcon" />
           <a-input :value="keyword" placeholder="搜索连接名称" allow-clear @update:value="(v: string) => (keyword = v)" />
         </div>
-        <div class="tp-tree">
-          <div :class="selected === 'all' ? 'tp-treeItem tp-treeItemActive' : 'tp-treeItem'" @click="selected = 'all'">
-            <span class="tp-treeItemIcon"><HomeFilled class="tp-homeIcon" /></span>
+        <div class="lp-tree">
+          <div :class="selected === 'all' ? 'lp-treeItem lp-treeItemActive' : 'lp-treeItem'" @click="selected = 'all'">
+            <span class="lp-treeItemIcon"><HomeFilled class="lp-homeIcon" /></span>
             所有第三方连接
           </div>
           <div
             v-for="connection in connections"
             :key="connection.id"
-            :class="selected === connection.name ? 'tp-treeItem tp-treeItemActive' : 'tp-treeItem'"
+            :class="selected === connection.name ? 'lp-treeItem lp-treeItemActive' : 'lp-treeItem'"
             @click="selected = connection.name"
           >
-            <span class="tp-treeItemIcon">
+            <span class="lp-treeItemIcon">
               <ApiOutlined :style="{ color: selected === connection.name ? '#0070f3' : '#3b82f6' }" />
             </span>
             {{ connection.name }}
@@ -29,32 +30,32 @@
         </div>
       </div>
 
-      <div class="tp-resourceRight">
-        <div class="tp-crumb">{{ selected === 'all' ? titleText : selected }}</div>
-        <div class="tp-resTitleRow">
-          <span class="tp-resTitle">
+      <div class="lp-resourceRight">
+        <div class="lp-crumb">{{ selected === 'all' ? titleText : selected }}</div>
+        <div class="lp-resTitleRow">
+          <span class="lp-resTitle">
             <ApiOutlined style="color: #1f1f1f" />
             {{ selected === 'all' ? titleText : selected }}
           </span>
-          <span class="tp-pillTab">
-            连接列表 <span class="tp-pillCount">{{ filtered.length }}</span>
+          <span class="lp-pillTab">
+            连接列表 <span class="lp-pillCount">{{ filtered.length }}</span>
           </span>
-          <span class="tp-resMeta">取数走 WebAPI，不同步物理表；表单 FormId 直接作为表名</span>
+          <span class="lp-resMeta">取数走 WebAPI，不同步物理表；表单 FormId 直接作为表名</span>
         </div>
 
         <FilterBar>
-          <span class="tp-filterLabel">产品版本:</span>
+          <span class="lp-filterLabel">产品版本:</span>
           <a-select :value="versionFilter" style="width: 200px" :options="versionFilterOptions" @change="(v: string) => (versionFilter = v)" />
-          <span class="tp-filterLabel">连接名称:</span>
+          <span class="lp-filterLabel">连接名称:</span>
           <a-input :value="keyword" placeholder="请输入" allow-clear style="width: 200px" @update:value="(v: string) => (keyword = v)" />
-          <div class="tp-spacer" />
-          <button type="button" class="tp-iconBtn" @click="load">⟳ 刷新</button>
+          <div class="lp-spacer" />
+          <button type="button" class="lp-iconBtn" @click="load">⟳ 刷新</button>
           <DensitySeg v-model:value="density" />
         </FilterBar>
 
-        <div class="tp-tableWrap">
+        <div class="lp-tableWrap">
           <a-table
-            class="tp-table"
+            class="lp-table"
             row-key="id"
             :size="size"
             :loading="loading"
@@ -66,7 +67,7 @@
             <template #emptyText><EmptyBlock text="暂无第三方数据连接" /></template>
             <template #bodyCell="{ column, record, text }">
               <template v-if="column.key === 'name'">
-                <span class="tp-tableName" @click="openEdit(record)">{{ text }}</span>
+                <span class="lp-tableName" @click="openEdit(record)">{{ text }}</span>
               </template>
               <template v-else-if="column.key === 'serverUrl'">{{ text || '-' }}</template>
               <template v-else-if="column.key === 'accountSet'">
@@ -79,13 +80,13 @@
               </template>
               <template v-else-if="column.key === 'action'">
                 <span>
-                  <span class="tp-link" @click="testConnection(record)">连接测试</span>
-                  <span class="tp-opDivider" />
-                  <span class="tp-link" @click="syncForms(record)">同步表单目录</span>
-                  <span class="tp-opDivider" />
-                  <span class="tp-link" @click="openEdit(record)">编辑</span>
-                  <span class="tp-opDivider" />
-                  <span class="tp-link-danger" @click="removeConnection(record)">删除</span>
+                  <span class="lp-link" @click="testConnection(record)">连接测试</span>
+                  <span class="lp-opDivider" />
+                  <span class="lp-link" @click="syncForms(record)">同步表单目录</span>
+                  <span class="lp-opDivider" />
+                  <span class="lp-link" @click="openEdit(record)">编辑</span>
+                  <span class="lp-opDivider" />
+                  <span class="lp-link-danger" @click="removeConnection(record)">删除</span>
                 </span>
               </template>
             </template>
@@ -166,6 +167,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue';
 import { Modal, message } from 'ant-design-vue';
 import { ApiOutlined, HomeFilled, PlusOutlined, SearchOutlined } from '@ant-design/icons-vue';
 import PageShell from '../../components/live/PageShell.vue';
+import LeftCollapseToggle from '../../components/live/LeftCollapseToggle.vue';
 import FilterBar from '../../components/live/FilterBar.vue';
 import DensitySeg from '../../components/live/DensitySeg.vue';
 import TableFooter from '../../components/live/TableFooter.vue';
@@ -432,171 +434,6 @@ const columns = [
 <style>
 body:has(.tp-edit-dialog) {
   overflow: hidden !important;
-}
-
-.tp-resource {
-  display: flex;
-  gap: 12px;
-  height: 100%;
-  min-height: 0;
-}
-
-.tp-resourceLeft {
-  width: 240px;
-  flex: 0 0 240px;
-  padding: 12px;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid #f0f0f0;
-}
-
-.tp-searchBox {
-  position: relative;
-  margin-bottom: 10px;
-}
-
-.tp-searchIcon {
-  position: absolute;
-  left: 9px;
-  top: 9px;
-  color: rgba(0, 0, 0, 0.35);
-  z-index: 1;
-}
-
-.tp-searchBox .ant-input {
-  padding-left: 28px;
-}
-
-.tp-tree {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.tp-treeItem {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: #1f1f1f;
-  cursor: pointer;
-}
-
-.tp-treeItem:hover {
-  background: #f5f5f5;
-}
-
-.tp-treeItemActive {
-  background: #e6f4ff;
-  color: #0070f3;
-}
-
-.tp-treeItemIcon {
-  display: inline-flex;
-}
-
-.tp-homeIcon {
-  color: #0070f3;
-}
-
-.tp-resourceRight {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid #f0f0f0;
-}
-
-.tp-crumb {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-  margin-bottom: 6px;
-}
-
-.tp-resTitleRow {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-
-.tp-resTitle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.tp-pillTab {
-  font-size: 13px;
-  color: #0070f3;
-  background: #e6f4ff;
-  border-radius: 12px;
-  padding: 1px 10px;
-}
-
-.tp-pillCount {
-  font-weight: 600;
-}
-
-.tp-resMeta {
-  margin-left: auto;
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.tp-filterLabel {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.65);
-}
-
-.tp-spacer {
-  flex: 1;
-}
-
-.tp-iconBtn {
-  border: none;
-  background: transparent;
-  font-size: 13px;
-  color: #0070f3;
-  cursor: pointer;
-}
-
-.tp-tableWrap {
-  flex: 1;
-  min-height: 0;
-  margin-top: 10px;
-}
-
-.tp-tableName {
-  color: #0070f3;
-  cursor: pointer;
-}
-
-.tp-link {
-  color: #0070f3;
-  cursor: pointer;
-}
-
-.tp-link-danger {
-  color: #ff4d4f;
-  cursor: pointer;
-}
-
-.tp-opDivider {
-  display: inline-block;
-  width: 1px;
-  height: 12px;
-  background: #e5e5e5;
-  margin: 0 8px;
-  vertical-align: middle;
 }
 
 .tp-edit-dialog .ant-modal {
