@@ -84,6 +84,11 @@ public class McpService {
                         + "{\"name\":\"rows\",\"type\":\"array\",\"required\":true,\"description\":\"待写入数据行，键支持原字段名或字典字段别名\"},"
                         + "{\"name\":\"mode\",\"type\":\"string\",\"required\":false,\"description\":\"append 或 overwrite\"},"
                         + "{\"name\":\"primaryKey\",\"type\":\"string\",\"required\":false,\"description\":\"追加时用于去重的主键字段\"}]");
+        seedSystemTool("table_relations", "表关系网络", "工具三：给一张表返回它的关系网络（引用了谁、谁引用它），只读平台元数据（ER 图同源），不直连源库。",
+                "[{\"name\":\"accountSet\",\"type\":\"string\",\"required\":false,\"description\":\"账套编码；多账套时必填\"},"
+                        + "{\"name\":\"database\",\"type\":\"string\",\"required\":false,\"description\":\"数据库名，仅在未传 accountSet 时使用\"},"
+                        + "{\"name\":\"table\",\"type\":\"string\",\"required\":true,\"description\":\"表名，支持原名、字典别名或连接名+别名\"},"
+                        + "{\"name\":\"depth\",\"type\":\"number\",\"required\":false,\"description\":\"向外展开的跳数，默认 1，最大 3\"}]");
         try {
             Files.createDirectories(Paths.get(getSetting("mcp.script_dir", defaultScriptDir)));
         } catch (Exception e) {
