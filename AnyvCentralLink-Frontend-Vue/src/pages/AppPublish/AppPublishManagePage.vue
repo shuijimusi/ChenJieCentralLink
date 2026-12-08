@@ -486,7 +486,7 @@
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">应用编码</span>
-                <span class="lp-detailValue">{{ detailApp.id || '-' }}</span>
+                <span class="lp-detailValue">{{ appCodeOf(detailApp.id) }}</span>
               </div>
               <div class="lp-detailCell">
                 <span class="lp-detailLabel">发布路由</span>
@@ -969,6 +969,8 @@ const connectionNameOf = (record: any) => {
   }
   return record?.databaseName || '';
 };
+/** 应用编码只显示应用ID：去掉后端生成的前缀 app（app1796275471146 → 1796275471146） */
+const appCodeOf = (id?: string) => String(id || '').replace(/^app(?=\d)/i, '') || '-';
 /** spec151：外部链接只到 /app-publish/app+应用ID；对外地址为完整 URL（含 ApiKey 占位） */
 const publishPrefixOf = (app: AppItem) =>
   app.publishUrl?.split('?')[0] || `${window.location.origin}/app-publish/${app.id}`;
@@ -2005,8 +2007,8 @@ const columns = [
     title: '应用名称',
     dataIndex: 'name',
     width: 260,
-    customRender: ({ text, record }: any) =>
-      h('span', { class: 'lp-tableName', onClick: () => openDetail(record) }, text),
+    customRender: ({ record }: any) =>
+      h('span', { class: 'lp-tableName', title: record.name, onClick: () => openDetail(record) }, record.name),
   },
   {
     title: '发布路由',
